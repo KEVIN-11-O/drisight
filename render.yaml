@@ -1,0 +1,19 @@
+# Render Blueprint: in Render choose  New + > Blueprint  and pick this repository.
+# You will be asked for DATABASE_URL (paste the Neon connection string) and INVITE_CODE.
+services:
+  - type: web
+    name: drisight-api
+    runtime: python
+    plan: free
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn main:app --host 0.0.0.0 --port $PORT --proxy-headers --forwarded-allow-ips='*'
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.7"
+      - key: DATABASE_URL
+        sync: false
+      - key: INVITE_CODE
+        sync: false
