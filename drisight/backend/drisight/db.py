@@ -306,7 +306,7 @@ def init_db():
 def _backfill_v3(c):
     """Give every pre-v3 account its own clinic (as admin) and move its records into it."""
     for u in c.all('SELECT id, username, full_name, facility FROM users WHERE clinic_id IS NULL'):
-        name = u.get('facility') or f"{u.get('full_name') or u['username']}'s clinic"
+        name = u['username']
         cid = c.insert('INSERT INTO clinics (name, join_code, created_at) VALUES (?,?,?)',
                        (name, new_join_code(c), utcnow()))
         c.exec("UPDATE users SET clinic_id = ?, role = 'admin', active = 1 WHERE id = ?", (cid, u['id']))

@@ -1,6 +1,6 @@
 """Business logic. Each function takes an open connection `c` and the logged-in user `u`.
 
-Every account is a personal workspace: each user gets a private workspace record (stored in
+Every account is private: each user gets an internal data space (stored in
 the `clinics` table) when signing up, and every query is filtered by it, so an account only
 ever sees its own patients.
 Roles: health_worker or doctor (chosen at sign-up, changeable in Account settings). Doctors
@@ -43,9 +43,9 @@ def register(c, body):
     if c.one('SELECT id FROM users WHERE username = ?', (username,)):
         raise ServiceError(409, 'That username is already taken.')
     facility = body.facility.strip()
-    # every account gets its own private workspace
+    # every account gets its own private data space (internal only, never shown)
     ws = c.insert('INSERT INTO clinics (name, join_code, created_at) VALUES (?,?,?)',
-                  (facility or f"{body.full_name.strip() or username}'s workspace", new_join_code(c), utcnow()))
+                  (username, new_join_code(c), utcnow()))
     uid = c.insert('INSERT INTO users (username, password_hash, full_name, facility, clinic_id, role, active, '
                    'created_at) VALUES (?,?,?,?,?,?,1,?)',
                    (username, auth.hash_pw(body.password), body.full_name.strip(), facility, ws, body.role, utcnow()))
@@ -72,8 +72,6 @@ def update_profile(c, u, body):
            (body.full_name.strip(), body.facility.strip(), u['id']))
     if body.role:
         c.exec('UPDATE users SET role = ? WHERE id = ?', (body.role, u['id']))
-    if body.facility.strip():
-        c.exec('UPDATE clinics SET name = ? WHERE id = ?', (body.facility.strip(), u['clinic_id']))
     return c.one('SELECT id, username, full_name, facility, created_at, role FROM users WHERE id = ?', (u['id'],))
 
 

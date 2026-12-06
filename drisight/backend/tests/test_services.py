@@ -273,7 +273,7 @@ def test_upgrade_from_v2():
             assert c.value("SELECT value FROM meta WHERE key = 'schema_version'") == '3'
             tok = services.login(c, LoginIn(username='kev', password='oldpass1'), '9.9.9.9')
             u = auth.user_for_token(c, tok)
-            assert u['role'] == 'doctor' and u['clinic_name'] == 'PHC Kev'
+            assert u['role'] == 'doctor' and u['facility'] == 'PHC Kev'
             ps = services.list_patients(c, u)
             assert len(ps) == 1 and ps[0]['gender'] == 'female' and ps[0]['address'] == 'Rampur' and ps[0]['age'] == 61
             pat = services.get_patient(c, u, ps[0]['id'])

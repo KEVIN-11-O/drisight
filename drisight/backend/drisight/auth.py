@@ -43,16 +43,14 @@ def create_session(c, user_id):
 def user_for_token(c, token):
     if not token:
         return None
-    u = c.one('SELECT u.id, u.username, u.full_name, u.facility, u.created_at, u.clinic_id, u.role, '
-              'cl.name AS clinic_name, cl.join_code FROM sessions s JOIN users u ON u.id = s.user_id '
-              'LEFT JOIN clinics cl ON cl.id = u.clinic_id '
+    u = c.one('SELECT u.id, u.username, u.full_name, u.facility, u.created_at, u.clinic_id, u.role '
+              'FROM sessions s JOIN users u ON u.id = s.user_id '
               'WHERE s.token_hash = ? AND s.expires_at > ? AND COALESCE(u.active, 1) = 1',
               (_token_hash(token), utcnow()))
     if u is None:
         return None
     u['role'] = 'doctor' if (u.get('role') or 'admin') == 'admin' else u['role']   # v2 accounts -> doctor
     u['is_doctor'] = u['role'] == 'doctor'
-    u.pop('join_code', None)
     return u
 
 
