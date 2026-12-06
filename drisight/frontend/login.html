@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Log in · DRisight</title>
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/base.css">
+<script>try{var t=localStorage.getItem('dri-theme');if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
+<style>
+body{min-height:100vh;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr)}
+.side{background:#0d1f29;color:#e7f0f2;padding:44px;display:flex;flex-direction:column;justify-content:space-between}
+.side .brand{font-family:var(--display);font-size:24px;font-weight:700;color:#e7f0f2;text-decoration:none;display:flex;gap:10px;align-items:center}
+.side .brand img{width:30px}
+.side blockquote{margin:0;font-family:var(--display);font-size:clamp(26px,2.6vw,36px);line-height:1.2;max-width:14em;font-weight:500}
+.side p{color:#93aab5;max-width:26em;margin-top:18px}
+.side small{color:#6f8a96}
+main{display:flex;align-items:center;justify-content:center;padding:40px 22px}
+.box{width:100%;max-width:400px}
+.box h1{font-size:34px}
+.box .sub{color:var(--mute);margin:8px 0 26px}
+.tabs{display:flex;gap:4px;background:var(--line-2);padding:4px;border-radius:999px;margin-bottom:24px}
+.tabs button{flex:1;border:0;background:none;padding:9px;border-radius:999px;cursor:pointer;color:var(--mute);font-weight:500}
+.tabs button[aria-selected=true]{background:var(--card);color:var(--ink);box-shadow:0 1px 2px rgba(16,42,58,.12)}
+form .grid{gap:16px}
+.pw{position:relative}
+.pw button{position:absolute;right:10px;bottom:9px;border:0;background:none;color:var(--brand);cursor:pointer;font-size:13.5px}
+.submit{width:100%;margin-top:22px;padding:13px}
+#msg{color:var(--alert);min-height:24px;margin-top:14px;font-size:14.5px}
+.back{color:var(--mute);text-decoration:none;font-size:14.5px;display:inline-block;margin-bottom:28px}
+.reg-only[hidden]{display:none}
+@media(max-width:820px){body{grid-template-columns:1fr}.side{padding:24px 22px;gap:14px}.side blockquote{font-size:22px}.side p,.side small{display:none}}
+</style>
+</head>
+<body>
+<aside class="side">
+  <a class="brand" href="/"><img src="/assets/favicon.svg" alt="">DRisight</a>
+  <div>
+    <blockquote>Every patient screened, every result explained, every referral followed up.</blockquote>
+    <p>Explainable AI screening for diabetic retinopathy, built for primary health centres and screening camps.</p>
+  </div>
+  <small>Screening aid only. Not a medical diagnosis.</small>
+</aside>
+<main>
+  <div class="box">
+    <a class="back" href="/">Back to home</a>
+    <h1 id="title">Welcome back</h1>
+    <p class="sub" id="sub">Log in to continue screening.</p>
+    <div class="tabs" role="tablist">
+      <button type="button" role="tab" id="tLogin" aria-selected="true">Log in</button>
+      <button type="button" role="tab" id="tReg" aria-selected="false">Create account</button>
+    </div>
+    <form id="form" novalidate>
+      <div class="grid">
+        <div class="reg-only" hidden><span class="f" style="display:block;font-size:14px;font-weight:500;margin-bottom:6px">I am a</span>
+          <div class="seg" role="group" aria-label="Role" style="width:100%">
+            <button type="button" data-role="health_worker" aria-pressed="true" style="flex:1">Health worker</button>
+            <button type="button" data-role="doctor" aria-pressed="false" style="flex:1">Doctor</button></div></div>
+        <label class="f reg-only" hidden>Full name <small>(shown on reports)</small><input id="fullName" autocomplete="name" maxlength="80"></label>
+        <label class="f reg-only" hidden>Health centre <small>(optional, shown on reports and reminders)</small><input id="facility" maxlength="120" placeholder="e.g. PHC Rampur"></label>
+        <label class="f">Username<input id="u" autocomplete="username" required maxlength="30" autocapitalize="none" spellcheck="false"></label>
+        <label class="f pw">Password<input id="p" type="password" autocomplete="current-password" required><button type="button" id="eye">Show</button></label>
+        <label class="f reg-only" id="invBox" hidden>Invite code<input id="inv" autocomplete="off"></label>
+      </div>
+      <button class="btn submit" id="go">Log in</button>
+      <div id="msg" role="alert"></div>
+    </form>
+  </div>
+</main>
+<script src="/assets/api.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const params = new URLSearchParams(location.search);
+let mode = 'login', inviteNeeded = false, role = 'health_worker';
+Dri.api('/config').then(c => { inviteNeeded = !!c.invite_required; setMode(mode); }).catch(() => {});
+Dri.api('/auth/me', { noRedirect: true }).then(() => location.replace(next())).catch(() => {});
+
+function next() {
+  const n = params.get('next') || '/app';
+  return n.startsWith('/') && !n.startsWith('//') ? n : '/app';
+}
+function setMode(m) {
+  mode = m;
+  const reg = m === 'register';
+  $('tLogin').setAttribute('aria-selected', !reg);
+  $('tReg').setAttribute('aria-selected', reg);
+  $('title').textContent = reg ? 'Create your account' : 'Welcome back';
+  $('sub').textContent = reg ? 'Your patients and screenings are private to your account.' : 'Log in to continue screening.';
+  $('go').textContent = reg ? 'Create account' : 'Log in';
+  $('p').autocomplete = reg ? 'new-password' : 'current-password';
+  document.querySelectorAll('.reg-only').forEach(el => el.hidden = !reg);
+  $('invBox').hidden = !(reg && inviteNeeded);
+  $('msg').textContent = '';
+}
+document.querySelectorAll('[data-role]').forEach(b => b.onclick = () => {
+  role = b.dataset.role;
+  document.querySelectorAll('[data-role]').forEach(x => x.setAttribute('aria-pressed', x === b));
+});
+$('tLogin').onclick = () => setMode('login');
+$('tReg').onclick = () => setMode('register');
+if (params.get('mode') === 'register') setMode('register');
+$('eye').onclick = () => { const s = $('p').type === 'password'; $('p').type = s ? 'text' : 'password'; $('eye').textContent = s ? 'Hide' : 'Show'; };
+
+$('form').onsubmit = async e => {
+  e.preventDefault();
+  const username = $('u').value.trim(), password = $('p').value;
+  if (!username || !password) { $('msg').textContent = 'Enter a username and password.'; return; }
+  if (mode === 'register' && password.length < 6) { $('msg').textContent = 'Password needs at least 6 characters.'; return; }
+  const b = $('go'); b.disabled = true; b.innerHTML = '<span class="spin"></span> Please wait';
+  try {
+    const body = mode === 'login' ? { username, password }
+      : { username, password, full_name: $('fullName').value.trim(), facility: $('facility').value.trim(), role, invite: $('inv').value.trim() };
+    await Dri.api('/auth/' + mode, { method: 'POST', json: body, noRedirect: true });
+    location.href = next();
+  } catch (err) {
+    $('msg').textContent = err.message;
+  } finally {
+    b.disabled = false; b.textContent = mode === 'login' ? 'Log in' : 'Create account';
+  }
+};
+</script>
+</body>
+</html>

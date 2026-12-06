@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DRisight · Explainable diabetic retinopathy screening</title>
+<meta name="description" content="DRisight helps rural health workers screen for diabetic retinopathy, see why the AI decided, and refer patients in time.">
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/base.css">
+<script>try{var t=localStorage.getItem('dri-theme');if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
+<style>
+.wrap{max-width:1140px;margin:0 auto;padding:0 24px}
+nav.top{display:flex;align-items:center;gap:22px;height:72px}
+.brand{font-family:var(--display);font-weight:700;font-size:23px;color:var(--ink);text-decoration:none;display:flex;align-items:center;gap:10px}
+.brand img{width:30px;height:30px}
+nav.top .links{display:flex;gap:22px;margin-left:auto;align-items:center}
+nav.top .links a:not(.btn){color:var(--mute);text-decoration:none;font-size:15px}
+nav.top .links a:not(.btn):hover{color:var(--ink)}
+@media(max-width:760px){nav.top .links a.hide-m{display:none}}
+
+/* hero */
+.hero{display:grid;grid-template-columns:1.05fr .95fr;gap:56px;align-items:center;padding:48px 0 88px}
+.hero h1{font-size:clamp(40px,5.6vw,68px);font-weight:600;letter-spacing:-.025em;line-height:1.02;font-variation-settings:'opsz' 144}
+.hero .lede{font-size:19px;color:var(--mute);max-width:33em;margin:26px 0 30px;line-height:1.6}
+.hero .ctas{display:flex;gap:12px;flex-wrap:wrap}
+.hero .btn{padding:13px 24px;font-size:16px}
+.hero .fine{font-size:13.5px;color:var(--mute);margin-top:22px}
+@media(max-width:900px){.hero{grid-template-columns:1fr;gap:36px;padding-top:24px}}
+
+.scope{background:#0d1f29;border-radius:28px;padding:26px 26px 22px;color:#e7f0f2;position:relative}
+.scope svg{width:100%;height:auto;display:block}
+.scope .heat{transition:opacity .25s}
+.scope .ctl{display:flex;align-items:center;gap:14px;margin-top:18px;font-size:15px}
+.scope input[type=range]{flex:1;accent-color:#3bb8ae}
+.scope .read{display:grid;grid-template-columns:auto 1fr;gap:4px 16px;margin-top:16px;padding-top:16px;border-top:1px solid #24404c;font-size:14.5px}
+.scope .read dt{color:#93aab5}
+.scope .read dd{margin:0}
+.scope .note{position:absolute;top:18px;right:22px;font-size:12px;color:#93aab5}
+
+section.band{padding:88px 0;border-top:1px solid var(--line)}
+.band h2{font-size:clamp(30px,3.6vw,44px);max-width:18em}
+.band .intro{font-size:18px;color:var(--mute);max-width:40em;margin-top:16px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:56px;align-items:start}
+@media(max-width:860px){.two{grid-template-columns:1fr;gap:28px}}
+.gap p{font-size:17.5px;max-width:34em}
+.gap p strong{font-weight:600}
+
+/* steps: a real sequence */
+.steps{display:grid;grid-template-columns:repeat(3,1fr);gap:0;margin-top:48px;border-top:2px solid var(--ink)}
+.steps li{list-style:none;padding:22px 28px 0 0}
+.steps li+li{padding-left:28px;border-left:1px solid var(--line)}
+.steps .n{font-family:var(--display);font-size:54px;line-height:1;color:var(--brand);font-weight:500}
+.steps h3{font-size:24px;margin:14px 0 10px}
+.steps p{color:var(--mute);font-size:16px}
+.steps ol{padding:0;margin:0}
+@media(max-width:860px){.steps{grid-template-columns:1fr}.steps li+li{padding-left:0;border-left:0;border-top:1px solid var(--line);margin-top:22px}}
+
+/* grade scale */
+.scale{display:grid;grid-template-columns:repeat(5,1fr);margin-top:40px;border-radius:14px;overflow:hidden;border:1px solid var(--line);background:var(--card)}
+.scale div{padding:18px 16px 20px;border-top:8px solid}
+.scale div+div{border-left:1px solid var(--line)}
+.scale b{display:block;font-family:var(--display);font-size:19px;font-weight:600;margin-bottom:6px}
+.scale span{font-size:14.5px;color:var(--mute)}
+@media(max-width:860px){.scale{grid-template-columns:1fr}.scale div+div{border-left:0}}
+
+.feats{display:grid;grid-template-columns:repeat(2,1fr);gap:0 56px;margin-top:40px}
+.feats dt{font-weight:600;font-size:17px;padding-top:20px;border-top:1px solid var(--line)}
+.feats dd{margin:6px 0 22px;color:var(--mute)}
+.feats>div{break-inside:avoid}
+@media(max-width:760px){.feats{grid-template-columns:1fr}}
+
+.caveat{background:var(--ink);color:var(--paper);border-radius:var(--radius-lg);padding:40px;display:grid;grid-template-columns:1fr 1.3fr;gap:40px}
+.caveat h2{font-size:32px}
+.caveat p{color:#b9cad2;font-size:16.5px}
+[data-theme=dark] .caveat{background:#173341}
+@media(max-width:760px){.caveat{grid-template-columns:1fr;padding:28px}}
+footer{padding:40px 0 60px;color:var(--mute);font-size:14px;display:flex;gap:20px;flex-wrap:wrap;justify-content:space-between}
+</style>
+</head>
+<body>
+<div class="wrap">
+<nav class="top" aria-label="Main">
+  <a class="brand" href="/"><img src="/assets/favicon.svg" alt="">DRisight</a>
+  <div class="links">
+    <a class="hide-m" href="#how">How it works</a>
+    <a class="hide-m" href="#grades">Grades</a>
+    <a href="/login" id="navLogin">Log in</a>
+    <a class="btn sm" href="/login?mode=register" id="navCta">Create account</a>
+  </div>
+</nav>
+
+<header class="hero">
+  <div>
+    <h1>Retinal screening that shows its reasoning.</h1>
+    <p class="lede">DRisight helps health workers at rural clinics grade diabetic retinopathy from a fundus photo, see which parts of the retina drove the AI's decision, and refer the patients who need an eye specialist before their sight is at risk.</p>
+    <div class="ctas">
+      <a class="btn" href="/login?mode=register" id="heroCta">Start screening</a>
+      <a class="btn ghost" href="#how">See how it works</a>
+    </div>
+    <p class="fine">Student prototype for Smart India Hackathon problem SIH26038. Use test images only.</p>
+  </div>
+
+  <figure class="scope" aria-label="Interactive example of an AI explanation heatmap on a retinal image">
+    <span class="note">Illustration</span>
+    <svg viewBox="0 0 400 400" role="img" aria-labelledby="retTitle">
+      <title id="retTitle">Illustrated fundus photograph with an adjustable explanation heatmap</title>
+      <defs>
+        <radialGradient id="fundus" cx="48%" cy="52%" r="55%">
+          <stop offset="0" stop-color="#f0a95a"/><stop offset=".55" stop-color="#d77a2e"/><stop offset="1" stop-color="#7d2e0f"/>
+        </radialGradient>
+        <radialGradient id="disc" cx="45%" cy="45%"><stop offset="0" stop-color="#fff4d6"/><stop offset="1" stop-color="#f3c77a"/></radialGradient>
+        <radialGradient id="mac"><stop offset="0" stop-color="#7d3412" stop-opacity=".75"/><stop offset="1" stop-color="#7d3412" stop-opacity="0"/></radialGradient>
+        <radialGradient id="hot"><stop offset="0" stop-color="#ff2a1a" stop-opacity=".95"/><stop offset=".35" stop-color="#ffb000" stop-opacity=".75"/><stop offset=".7" stop-color="#2fd0a0" stop-opacity=".35"/><stop offset="1" stop-color="#1b5cff" stop-opacity="0"/></radialGradient>
+        <radialGradient id="warm"><stop offset="0" stop-color="#ffb000" stop-opacity=".8"/><stop offset=".6" stop-color="#2fd0a0" stop-opacity=".3"/><stop offset="1" stop-color="#1b5cff" stop-opacity="0"/></radialGradient>
+        <clipPath id="eye"><circle cx="200" cy="200" r="188"/></clipPath>
+      </defs>
+      <circle cx="200" cy="200" r="190" fill="#05090c"/>
+      <g clip-path="url(#eye)">
+        <circle cx="200" cy="200" r="188" fill="url(#fundus)"/>
+        <circle cx="178" cy="212" r="46" fill="url(#mac)"/>
+        <g fill="none" stroke="#7a1d0c" stroke-linecap="round">
+          <path d="M282 192 C240 150 190 120 110 112 C70 108 40 120 20 140" stroke-width="5"/>
+          <path d="M282 196 C238 250 190 286 110 292 C70 295 40 280 18 262" stroke-width="5"/>
+          <path d="M284 188 C270 140 250 90 220 30" stroke-width="3.5"/>
+          <path d="M286 200 C276 250 262 310 232 372" stroke-width="3.5"/>
+          <path d="M290 192 C320 170 350 160 390 150" stroke-width="3"/>
+          <path d="M290 198 C322 222 352 236 392 250" stroke-width="3"/>
+          <path d="M170 126 C160 150 150 162 128 176" stroke-width="2"/>
+          <path d="M160 282 C152 262 140 250 120 240" stroke-width="2"/>
+          <path d="M230 52 C200 70 180 76 150 70" stroke-width="2"/>
+        </g>
+        <g stroke="#a83a20" stroke-width="2.4" fill="none" stroke-linecap="round" opacity=".7">
+          <path d="M282 192 C240 160 196 134 124 126"/><path d="M282 196 C240 240 196 272 124 278"/>
+        </g>
+        <circle cx="285" cy="194" r="27" fill="url(#disc)"/>
+        <ellipse cx="290" cy="192" rx="11" ry="12" fill="#fffbee" opacity=".8"/>
+        <!-- lesions: haemorrhages, microaneurysms, exudates -->
+        <g fill="#8e1408">
+          <circle cx="132" cy="168" r="6"/><circle cx="146" cy="180" r="3"/><circle cx="122" cy="186" r="2.5"/>
+          <circle cx="158" cy="160" r="2.2"/><ellipse cx="138" cy="246" rx="7" ry="5"/><circle cx="152" cy="236" r="2.5"/>
+          <circle cx="214" cy="256" r="2.4"/><circle cx="96" cy="210" r="2.2"/>
+        </g>
+        <g fill="#fff0a8">
+          <circle cx="198" cy="236" r="3"/><circle cx="206" cy="242" r="2.4"/><circle cx="192" cy="244" r="2"/><circle cx="210" cy="232" r="1.8"/>
+          <circle cx="118" cy="226" r="2.4"/><circle cx="126" cy="232" r="1.8"/>
+        </g>
+        <g class="heat" id="heat" style="opacity:.7">
+          <ellipse cx="138" cy="176" rx="62" ry="54" fill="url(#hot)"/>
+          <ellipse cx="150" cy="240" rx="54" ry="44" fill="url(#hot)"/>
+          <ellipse cx="204" cy="240" rx="46" ry="38" fill="url(#warm)"/>
+          <ellipse cx="100" cy="212" rx="30" ry="28" fill="url(#warm)"/>
+        </g>
+      </g>
+    </svg>
+    <div class="ctl">
+      <label for="heatCtl">Show what the AI looked at</label>
+      <input id="heatCtl" type="range" min="0" max="100" value="70">
+    </div>
+    <dl class="read">
+      <dt>AI grade</dt><dd><span class="pill pg2">Moderate</span> with 87% confidence</dd>
+      <dt>Action</dt><dd>Refer to an ophthalmologist within 3 months</dd>
+    </dl>
+  </figure>
+</header>
+</div>
+
+<section class="band" id="gap">
+  <div class="wrap two">
+    <h2>The disease is quiet until it isn't.</h2>
+    <div class="gap">
+      <p>Diabetic retinopathy usually causes <strong>no symptoms in its early stages</strong>. By the time a patient notices blurred vision, damage may already be permanent. Regular retinal screening catches it while treatment can still protect sight.</p>
+      <p>In rural India, the patients are at the primary health centre or the screening camp, while most eye specialists are in district hospitals and cities. DRisight puts the first look where the patients already are and makes sure the ones who need a specialist actually get there.</p>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="how">
+  <div class="wrap">
+    <h2>Screen, explain, refer.</h2>
+    <p class="intro">One visit, three steps, and a record that follows the patient to the next screening.</p>
+    <ol class="steps">
+      <li><span class="n">1</span><h3>Screen</h3><p>Register the patient and photograph each eye with a fundus camera. A quality check rejects blurry, dark or badly framed images on the spot, so the patient can be re-imaged before leaving.</p></li>
+      <li><span class="n">2</span><h3>Explain</h3><p>The AI grades the image on the five-stage scale and shows a Grad-CAM heatmap of the regions that influenced it. Low-confidence results are flagged for a clinician instead of being passed off as certain.</p></li>
+      <li><span class="n">3</span><h3>Refer</h3><p>Moderate disease or worse opens a referral with an urgency and a due date. Health workers track it until the patient is seen, and every visit is added to the patient's progression history.</p></li>
+    </ol>
+  </div>
+</section>
+
+<section class="band" id="grades">
+  <div class="wrap">
+    <h2>Five grades, five clear actions.</h2>
+    <p class="intro">DRisight uses the international five-stage grading of diabetic retinopathy. Each grade maps to a next step a health worker can act on.</p>
+    <div class="scale">
+      <div style="border-top-color:var(--g0)"><b>No DR</b><span>Re-screen in 12 months.</span></div>
+      <div style="border-top-color:var(--g1)"><b>Mild</b><span>Re-screen in 6 to 12 months. Control blood sugar.</span></div>
+      <div style="border-top-color:var(--g2)"><b>Moderate</b><span>Specialist consultation within 3 months.</span></div>
+      <div style="border-top-color:var(--g3)"><b>Severe</b><span>Urgent referral to an ophthalmologist.</span></div>
+      <div style="border-top-color:var(--g4)"><b>Proliferative</b><span>Immediate referral.</span></div>
+    </div>
+  </div>
+</section>
+
+<section class="band">
+  <div class="wrap">
+    <h2>Made for the clinic floor, not the lab.</h2>
+    <dl class="feats">
+      <div><dt>Second opinions on every photo</dt><dd>The AI result is cross-checked by a stability re-test and an independent lesion analysis. When the methods disagree, the result is flagged for a doctor.</dd></div>
+      <div><dt>Pictures anyone can understand</dt><dd>The photo, where the AI looked, and what was found, with circles around spots, labelled landmarks, a colour key and a plain-language summary.</dd></div>
+      <div><dt>Evidence, not just a number</dt><dd>Each stage is compared with figures from published studies such as ETDRS, DCCT and UKPDS, with links to every source, and shown next to healthy and proliferative reference retinas.</dd></div>
+      <div><dt>Scan with a camera</dt><dd>Use a smartphone fundus adapter or a fundus camera straight from the browser, with live checks for focus, light and framing before capturing.</dd></div>
+      <div><dt>Personal risk calculator</dt><dd>Diabetes duration, HbA1c and blood pressure recorded at each visit build a risk profile, with the changes that would lower it.</dd></div>
+      <div><dt>Doctor review</dt><dd>Every result can be confirmed or corrected by a doctor. A review queue lists results by urgency, and health workers can record a doctor's review given on paper or by phone.</dd></div>
+      <div><dt>Follow-up reminders</dt><dd>See who is due and send a WhatsApp or SMS reminder in English or Hindi with one tap.</dd></div>
+      <div><dt>Full visit history in every report</dt><dd>The PDF report includes previous visits, their findings and clinician notes, a trend chart and past retinal photos.</dd></div>
+    </dl>
+  </div>
+</section>
+
+<section class="band">
+  <div class="wrap">
+    <div class="caveat">
+      <h2>A screening aid, not a diagnosis.</h2>
+      <div>
+        <p>DRisight is a student prototype. Its model has not been clinically validated and it must not be used to make treatment decisions. Every result is meant to be reviewed by a qualified ophthalmologist or doctor.</p>
+        <p>Please use public research images or test data only. Do not upload real patient photographs.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<div class="wrap">
+<footer>
+  <span>DRisight, built for Smart India Hackathon problem SIH26038.</span>
+  <span><a href="/login">Log in</a> &nbsp; <a href="/docs" id="apiDocs">API documentation</a></span>
+</footer>
+</div>
+
+<script src="/assets/api.js"></script>
+<script>
+const heat = document.getElementById('heat'), ctl = document.getElementById('heatCtl');
+ctl.addEventListener('input', () => heat.style.opacity = ctl.value / 100);
+// API docs live on the backend; on Vercel they are reached through /api.
+document.getElementById('apiDocs').href = '/api/docs';
+// Wake the backend early and switch the buttons if already logged in.
+Dri.api('/auth/me', { noRedirect: true }).then(() => {
+  for (const id of ['navCta', 'heroCta']) { const a = document.getElementById(id); a.href = '/app'; a.textContent = 'Open dashboard'; }
+  document.getElementById('navLogin').hidden = true;
+}).catch(() => {});
+</script>
+</body>
+</html>
