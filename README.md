@@ -1,4 +1,4 @@
-# DRisight
+# DRisight v2.1
 
 **Explainable AI screening for diabetic retinopathy in rural India** (Smart India Hackathon, problem SIH26038)
 
@@ -23,6 +23,27 @@ DRisight helps frontline health workers grade diabetic retinopathy from a fundus
 | **Reports** | One-page PDF with the image, heatmap, probabilities, review, referral and history. |
 | **Dashboard** | Totals, results by grade, screenings per week, and a "needs attention" list. |
 | **Security** | PBKDF2 password hashing, hashed session tokens in HttpOnly cookies, session expiry, login rate limiting, an optional invite code, and per-user data isolation. |
+
+## What's new in v2.1
+
+| Module | What it does |
+|---|---|
+| **Clinic teams and roles** | Accounts belong to a clinic. *Clinic admin* creates the clinic and shares a 6-character join code; *health workers* screen; *doctors* also review. Patients are shared within a clinic and isolated from other clinics. |
+| **Doctor review queue** | Pending results sorted by urgency (severe → referable → uncertain). Only doctors/admins can review or delete. |
+| **Second opinions** | Every photo is checked by (1) the AI model, (2) a stability re-test on 4 altered copies of the photo, (3) an independent lesion analysis (image processing, no AI). Disagreement flags the result for review. |
+| **Explained images** | Three panels (photo, Grad-CAM heatmap, annotated findings with optic disc and macula labelled), colour key and a plain-language summary. Click to zoom. |
+| **Evidence panel** | For each grade, figures from several published studies (ETDRS, UK EMR, DRCR Protocol AA, SMART-India, DCCT, UKPDS, WESDR) side by side, each with a clickable source link. |
+| **Reference retinas** | The patient's photo next to public-domain photos of a healthy retina and proliferative DR (Wikimedia Commons / National Eye Institute). |
+| **Personal risk calculator** | Points score from current stage, diabetes duration, HbA1c, blood pressure, insulin use and diabetes type, with cited reasons and what would lower the risk. Educational, not validated. |
+| **Visit vitals** | HbA1c, blood sugar and blood pressure recorded at each visit and charted over time. |
+| **Follow-up reminders** | Patients due for re-screening or a referral visit, with one-tap WhatsApp/SMS messages in English or Hindi; reminders are logged. |
+| **Camera scan** | Live camera capture in the browser (for a smartphone fundus adapter or a USB fundus camera) with real-time focus, light and framing checks and optional auto-capture. Requires https. |
+| **Multi-page PDF report** | Summary, explained images, reference comparison, evidence and risk profile, and the full visit history with observations, a trend chart and past photos. |
+| **Patient details** | Date of birth (age is calculated), gender, address. |
+
+Upgrading: the backend upgrades the database automatically on start (schema v3). Existing accounts each become the admin of their own clinic; `sex`/`village` are copied to `gender`/`address`.
+
+New API routes: `/api/clinic`, `/api/clinic/members/{id}`, `/api/clinic/new-code`, `/api/review-queue`, `/api/patients/{id}/risk`, `/api/reminders`, `/api/library`, `/api/screenings/{id}/image/annotated`. Registration takes `mode: "create" | "join"` with `clinic_name` or `join_code`.
 
 ## Architecture (all free tiers)
 

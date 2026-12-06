@@ -28,7 +28,7 @@ else:
     ConnectionPool = None
 
 _pool = None
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 
 # ---------------------------------------------------------------- time helpers
@@ -136,12 +136,20 @@ def connect():
 # ---------------------------------------------------------------- schema
 SCHEMA = [
     '''CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)''',
+    '''CREATE TABLE IF NOT EXISTS clinics (
+        id {pk},
+        name TEXT NOT NULL,
+        join_code TEXT UNIQUE NOT NULL,
+        created_at TEXT)''',
     '''CREATE TABLE IF NOT EXISTS users (
         id {pk},
         username TEXT UNIQUE NOT NULL,
         password_hash TEXT NOT NULL,
         full_name TEXT,
         facility TEXT,
+        clinic_id INTEGER REFERENCES clinics(id),
+        role TEXT DEFAULT 'admin',
+        active INTEGER DEFAULT 1,
         created_at TEXT)''',
     '''CREATE TABLE IF NOT EXISTS sessions (
         token_hash TEXT PRIMARY KEY,
@@ -151,11 +159,15 @@ SCHEMA = [
     '''CREATE TABLE IF NOT EXISTS patients (
         id {pk},
         user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        clinic_id INTEGER REFERENCES clinics(id),
         code TEXT NOT NULL,
         name TEXT NOT NULL,
+        dob TEXT,
         age INTEGER,
+        gender TEXT,
         sex TEXT,
         phone TEXT,
+        address TEXT,
         village TEXT,
         district TEXT,
         diabetes_type TEXT,
@@ -166,11 +178,11 @@ SCHEMA = [
         prev_dr TEXT,
         notes TEXT,
         created_at TEXT,
-        updated_at TEXT,
-        UNIQUE (user_id, code))''',
+        updated_at TEXT)''',
     '''CREATE TABLE IF NOT EXISTS screenings (
         id {pk},
         user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        clinic_id INTEGER REFERENCES clinics(id),
         patient_id INTEGER NOT NULL REFERENCES patients(id) ON DELETE CASCADE,
         created_at TEXT,
         eye TEXT,
@@ -185,8 +197,14 @@ SCHEMA = [
         quality TEXT,
         symptoms TEXT,
         notes TEXT,
+        hba1c {real},
+        rbs {real},
+        bp_sys INTEGER,
+        bp_dia INTEGER,
+        analysis TEXT,
         orig_img {blob},
         heat_img {blob},
+        annot_img {blob},
         heat_kind TEXT,
         review_status TEXT DEFAULT 'pending',
         review_grade INTEGER,
@@ -196,6 +214,7 @@ SCHEMA = [
     '''CREATE TABLE IF NOT EXISTS referrals (
         id {pk},
         user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        clinic_id INTEGER REFERENCES clinics(id),
         patient_id INTEGER NOT NULL REFERENCES patients(id) ON DELETE CASCADE,
         screening_id INTEGER REFERENCES screenings(id) ON DELETE CASCADE,
         status TEXT DEFAULT 'pending',
@@ -206,39 +225,98 @@ SCHEMA = [
         outcome TEXT,
         created_at TEXT,
         updated_at TEXT)''',
-    'CREATE INDEX IF NOT EXISTS idx_patients_user ON patients(user_id)',
-    'CREATE INDEX IF NOT EXISTS idx_screenings_user ON screenings(user_id, created_at)',
-    'CREATE INDEX IF NOT EXISTS idx_screenings_patient ON screenings(patient_id)',
-    'CREATE INDEX IF NOT EXISTS idx_referrals_user ON referrals(user_id, status)',
-    'CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id)',
+    '''CREATE TABLE IF NOT EXISTS reminders (
+        id {pk},
+        clinic_id INTEGER REFERENCES clinics(id),
+        patient_id INTEGER NOT NULL REFERENCES patients(id) ON DELETE CASCADE,
+        user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+        channel TEXT,
+        language TEXT,
+        kind TEXT,
+        created_at TEXT)''',
 ]
+
+INDEXES = [
+    'CREATE INDEX IF NOT EXISTS idx_patients_clinic ON patients(clinic_id)',
+    'CREATE INDEX IF NOT EXISTS idx_screenings_clinic ON screenings(clinic_id, created_at)',
+    'CREATE INDEX IF NOT EXISTS idx_screenings_patient ON screenings(patient_id)',
+    'CREATE INDEX IF NOT EXISTS idx_referrals_clinic ON referrals(clinic_id, status)',
+    'CREATE INDEX IF NOT EXISTS idx_reminders_patient ON reminders(patient_id)',
+    'CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id)',
+    'CREATE INDEX IF NOT EXISTS idx_users_clinic ON users(clinic_id)',
+]
+
+# columns added after a table first existed (v2 -> v3); added automatically if missing
+ADDED_COLUMNS = {
+    'users': {'full_name': 'TEXT', 'facility': 'TEXT', 'clinic_id': 'INTEGER', 'role': "TEXT DEFAULT 'admin'",
+              'active': 'INTEGER DEFAULT 1'},
+    'patients': {'clinic_id': 'INTEGER', 'dob': 'TEXT', 'gender': 'TEXT', 'address': 'TEXT'},
+    'screenings': {'clinic_id': 'INTEGER', 'hba1c': '{real}', 'rbs': '{real}', 'bp_sys': 'INTEGER',
+                   'bp_dia': 'INTEGER', 'analysis': 'TEXT', 'annot_img': '{blob}'},
+    'referrals': {'clinic_id': 'INTEGER'},
+}
+
+
+def _types(pg):
+    return ({'pk': 'SERIAL PRIMARY KEY', 'blob': 'BYTEA', 'real': 'DOUBLE PRECISION'} if pg else
+            {'pk': 'INTEGER PRIMARY KEY AUTOINCREMENT', 'blob': 'BLOB', 'real': 'REAL'})
 
 
 def schema_sql(pg):
-    t = ({'pk': 'SERIAL PRIMARY KEY', 'blob': 'BYTEA', 'real': 'DOUBLE PRECISION'} if pg else
-         {'pk': 'INTEGER PRIMARY KEY AUTOINCREMENT', 'blob': 'BLOB', 'real': 'REAL'})
-    return [s.format(**t) for s in SCHEMA]
+    return [s.format(**_types(pg)) for s in SCHEMA]
+
+
+def new_join_code(c):
+    import secrets
+    alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
+    while True:
+        code = ''.join(secrets.choice(alphabet) for _ in range(6))
+        if not c.one('SELECT id FROM clinics WHERE join_code = ?', (code,)):
+            return code
 
 
 def init_db():
-    """Create tables, and upgrade a database made by the first DRisight version."""
+    """Create tables, and upgrade databases made by earlier DRisight versions (v1, v2)."""
     with connect() as c:
         legacy = c.table_exists('screenings') and 'name' in c.columns('screenings')
         if legacy:
             c.exec('ALTER TABLE screenings RENAME TO legacy_screenings')
         if c.table_exists('sessions') and 'token_hash' not in c.columns('sessions'):
             c.exec('DROP TABLE sessions')          # old sessions: everyone logs in again
-        if c.table_exists('users'):
-            cols = c.columns('users')
-            for col in ('full_name', 'facility'):
-                if col not in cols:
-                    c.exec(f'ALTER TABLE users ADD COLUMN {col} TEXT')
         for stmt in schema_sql(c.pg):
+            c.exec(stmt)
+        t = _types(c.pg)
+        for table, cols in ADDED_COLUMNS.items():
+            have = c.columns(table)
+            for col, typ in cols.items():
+                if col not in have:
+                    c.exec(f'ALTER TABLE {table} ADD COLUMN {col} {typ.format(**t)}')
+        for stmt in INDEXES:
             c.exec(stmt)
         if legacy:
             _import_legacy(c)
-        if c.one("SELECT value FROM meta WHERE key = 'schema_version'") is None:
+        _backfill_v3(c)
+        row = c.one("SELECT value FROM meta WHERE key = 'schema_version'")
+        if row is None:
             c.exec("INSERT INTO meta (key, value) VALUES ('schema_version', ?)", (str(SCHEMA_VERSION),))
+        elif row['value'] != str(SCHEMA_VERSION):
+            c.exec("UPDATE meta SET value = ? WHERE key = 'schema_version'", (str(SCHEMA_VERSION),))
+
+
+def _backfill_v3(c):
+    """Give every pre-v3 account its own clinic (as admin) and move its records into it."""
+    for u in c.all('SELECT id, username, full_name, facility FROM users WHERE clinic_id IS NULL'):
+        name = u.get('facility') or f"{u.get('full_name') or u['username']}'s clinic"
+        cid = c.insert('INSERT INTO clinics (name, join_code, created_at) VALUES (?,?,?)',
+                       (name, new_join_code(c), utcnow()))
+        c.exec("UPDATE users SET clinic_id = ?, role = 'admin', active = 1 WHERE id = ?", (cid, u['id']))
+    for table in ('patients', 'screenings', 'referrals'):
+        c.exec(f'UPDATE {table} SET clinic_id = (SELECT clinic_id FROM users WHERE users.id = {table}.user_id) '
+               'WHERE clinic_id IS NULL')
+    c.exec('UPDATE patients SET gender = sex WHERE gender IS NULL AND sex IS NOT NULL')
+    c.exec('UPDATE patients SET address = village WHERE address IS NULL AND village IS NOT NULL')
+    c.exec("UPDATE users SET role = 'admin' WHERE role IS NULL")
+    c.exec('UPDATE users SET active = 1 WHERE active IS NULL')
 
 
 def _import_legacy(c):

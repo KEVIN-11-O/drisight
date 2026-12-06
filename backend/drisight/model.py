@@ -115,19 +115,35 @@ def preprocess(bgr):
     return ((rgb - MEAN) / STD).transpose(2, 0, 1)[None].astype(np.float32)
 
 
-def predict(bgr):
-    """Return (probabilities 0..1 for the 5 grades, Grad-CAM map 224x224 in 0..1)."""
+def _head(A):
     m = load()
-    A = m['sess'].run(None, {m['input']: preprocess(bgr)})[0][0].astype(np.float64)  # (C,h,w)
     C, h, w = A.shape
     Af = A.reshape(C, -1)
-    n = h * w
     zn = m['bn_scale'][:, None] * (m['w_head'] @ Af + m['b_head'][:, None]) + m['bn_shift'][:, None]
     sig = 1.0 / (1.0 + np.exp(-np.clip(zn, -60, 60)))
     pooled = (zn * sig).mean(axis=1)
     logits = m['w_cls'] @ pooled + m['b_cls']
     e = np.exp(logits - logits.max())
-    probs = e / e.sum()
+    return e / e.sum(), Af, zn, sig
+
+
+def _features(bgr):
+    m = load()
+    return m['sess'].run(None, {m['input']: preprocess(bgr)})[0][0].astype(np.float64)  # (C,h,w)
+
+
+def predict_probs(bgr):
+    """Probabilities only (used for the stability re-test)."""
+    return _head(_features(bgr))[0]
+
+
+def predict(bgr):
+    """Return (probabilities 0..1 for the 5 grades, Grad-CAM map 224x224 in 0..1)."""
+    m = load()
+    A = _features(bgr)
+    C, h, w = A.shape
+    n = h * w
+    probs, Af, zn, sig = _head(A)
     c = int(probs.argmax())
 
     # gradient of the class score with respect to A (chain rule through the head)
@@ -182,4 +198,6 @@ def analyze(data: bytes):
         'probs': [round(float(p) * 100, 1) for p in probs],
         'orig_img': to_jpeg(small),
         'heat_img': heatmap_rgba(small, cam),
+        'bgr': small,
+        'cam': cam,
     }

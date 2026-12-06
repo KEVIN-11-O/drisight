@@ -54,11 +54,15 @@ form .grid{gap:16px}
     </div>
     <form id="form" novalidate>
       <div class="grid">
+        <div class="seg reg-only" role="group" aria-label="Clinic" hidden style="width:100%">
+          <button type="button" data-cm="create" aria-pressed="true" style="flex:1">Create a new clinic</button>
+          <button type="button" data-cm="join" aria-pressed="false" style="flex:1">Join my clinic</button></div>
         <label class="f reg-only" hidden>Full name <small>(shown on reports)</small><input id="fullName" autocomplete="name" maxlength="80"></label>
-        <label class="f reg-only" hidden>Health centre or facility <small>(optional)</small><input id="facility" maxlength="120" placeholder="e.g. PHC Rampur"></label>
+        <label class="f reg-only create-only" hidden>Clinic or health centre name<input id="clinicName" maxlength="120" placeholder="e.g. PHC Rampur"></label>
+        <label class="f reg-only join-only" hidden>Clinic code <small>(6 characters, from your clinic admin)</small><input id="joinCode" maxlength="12" autocapitalize="characters" spellcheck="false" placeholder="e.g. K7PQ2M" style="text-transform:uppercase;letter-spacing:.12em"></label>
         <label class="f">Username<input id="u" autocomplete="username" required maxlength="30" autocapitalize="none" spellcheck="false"></label>
         <label class="f pw">Password<input id="p" type="password" autocomplete="current-password" required><button type="button" id="eye">Show</button></label>
-        <label class="f reg-only" id="invBox" hidden>Invite code<input id="inv" autocomplete="off"></label>
+        <label class="f reg-only create-only" id="invBox" hidden>Invite code<input id="inv" autocomplete="off"></label>
       </div>
       <button class="btn submit" id="go">Log in</button>
       <div id="msg" role="alert"></div>
@@ -69,7 +73,7 @@ form .grid{gap:16px}
 <script>
 const $ = id => document.getElementById(id);
 const params = new URLSearchParams(location.search);
-let mode = 'login', inviteNeeded = false;
+let mode = 'login', inviteNeeded = false, clinicMode = 'create';
 Dri.api('/config').then(c => { inviteNeeded = !!c.invite_required; setMode(mode); }).catch(() => {});
 Dri.api('/auth/me', { noRedirect: true }).then(() => location.replace(next())).catch(() => {});
 
@@ -83,16 +87,24 @@ function setMode(m) {
   $('tLogin').setAttribute('aria-selected', !reg);
   $('tReg').setAttribute('aria-selected', reg);
   $('title').textContent = reg ? 'Create your account' : 'Welcome back';
-  $('sub').textContent = reg ? 'Pick a username and a password of at least 6 characters.' : 'Log in to continue screening.';
+  $('sub').textContent = reg ? (clinicMode === 'join' ? 'Join your clinic team with the code from your clinic admin.' : 'Start a clinic workspace. You will be its admin and can invite your team.') : 'Log in to continue screening.';
   $('go').textContent = reg ? 'Create account' : 'Log in';
   $('p').autocomplete = reg ? 'new-password' : 'current-password';
   document.querySelectorAll('.reg-only').forEach(el => el.hidden = !reg);
-  $('invBox').hidden = !(reg && inviteNeeded);
+  document.querySelectorAll('.create-only').forEach(el => el.hidden = !reg || clinicMode !== 'create');
+  document.querySelectorAll('.join-only').forEach(el => el.hidden = !reg || clinicMode !== 'join');
+  $('invBox').hidden = !(reg && inviteNeeded && clinicMode === 'create');
   $('msg').textContent = '';
 }
+document.querySelectorAll('[data-cm]').forEach(b => b.onclick = () => {
+  clinicMode = b.dataset.cm;
+  document.querySelectorAll('[data-cm]').forEach(x => x.setAttribute('aria-pressed', x === b));
+  setMode('register');
+});
 $('tLogin').onclick = () => setMode('login');
 $('tReg').onclick = () => setMode('register');
 if (params.get('mode') === 'register') setMode('register');
+if (params.get('code')) { clinicMode = 'join'; document.querySelector('[data-cm=join]').click(); $('joinCode').value = params.get('code'); }
 $('eye').onclick = () => { const s = $('p').type === 'password'; $('p').type = s ? 'text' : 'password'; $('eye').textContent = s ? 'Hide' : 'Show'; };
 
 $('form').onsubmit = async e => {
@@ -103,7 +115,9 @@ $('form').onsubmit = async e => {
   const b = $('go'); b.disabled = true; b.innerHTML = '<span class="spin"></span> Please wait';
   try {
     const body = mode === 'login' ? { username, password }
-      : { username, password, full_name: $('fullName').value.trim(), facility: $('facility').value.trim(), invite: $('inv').value.trim() };
+      : { username, password, full_name: $('fullName').value.trim(), mode: clinicMode, clinic_name: $('clinicName').value.trim(),
+          facility: $('clinicName').value.trim(), join_code: $('joinCode').value.trim(), invite: $('inv').value.trim() };
+    if (mode === 'register' && clinicMode === 'join' && !body.join_code) { $('msg').textContent = 'Enter the clinic code from your clinic admin.'; return; }
     await Dri.api('/auth/' + mode, { method: 'POST', json: body, noRedirect: true });
     location.href = next();
   } catch (err) {

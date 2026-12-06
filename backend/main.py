@@ -20,8 +20,8 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 from drisight import __version__, auth, clinical, config, db, model, reports, services
-from drisight.schemas import (DeleteAccountIn, LoginIn, PasswordIn, PatientIn, PatientUpdate, ProfileIn,
-                              ReferralUpdate, RegisterIn, ReviewIn)
+from drisight.schemas import (ClinicUpdate, DeleteAccountIn, LoginIn, MemberUpdate, PasswordIn, PatientIn,
+                              PatientUpdate, ProfileIn, ReferralUpdate, RegisterIn, ReminderIn, ReviewIn)
 from drisight.services import ServiceError
 
 log = logging.getLogger('drisight')
@@ -134,47 +134,77 @@ def me(user=Depends(current_user)):
 
 @app.patch('/api/auth/me', tags=['auth'])
 def update_me(body: ProfileIn, user=Depends(current_user), c=Depends(conn)):
-    return services.update_profile(c, user['id'], body)
+    return services.update_profile(c, user, body)
 
 
 @app.post('/api/auth/password', tags=['auth'])
 def change_password(body: PasswordIn, request: Request, user=Depends(current_user), c=Depends(conn)):
-    services.change_password(c, user['id'], body, keep_token=request.cookies.get(COOKIE))
+    services.change_password(c, user, body, keep_token=request.cookies.get(COOKIE))
     return {'ok': True}
 
 
 @app.post('/api/auth/delete-account', tags=['auth'])
-def delete_account(body: DeleteAccountIn, response: Response, user=Depends(current_user),
-                   c=Depends(conn)):
-    services.delete_account(c, user['id'], body.password)
+def delete_account(body: DeleteAccountIn, response: Response, user=Depends(current_user), c=Depends(conn)):
+    services.delete_account(c, user, body.password)
     response.delete_cookie(COOKIE, path='/')
     return {'ok': True}
+
+
+# ---------------------------------------------------------------- clinic
+@app.get('/api/clinic', tags=['clinic'])
+def get_clinic(user=Depends(current_user), c=Depends(conn)):
+    return services.get_clinic(c, user)
+
+
+@app.patch('/api/clinic', tags=['clinic'])
+def update_clinic(body: ClinicUpdate, user=Depends(current_user), c=Depends(conn)):
+    return services.update_clinic(c, user, body)
+
+
+@app.post('/api/clinic/new-code', tags=['clinic'])
+def new_code(user=Depends(current_user), c=Depends(conn)):
+    return services.regenerate_code(c, user)
+
+
+@app.patch('/api/clinic/members/{mid}', tags=['clinic'])
+def set_role(mid: int, body: MemberUpdate, user=Depends(current_user), c=Depends(conn)):
+    return services.set_member_role(c, user, mid, body)
+
+
+@app.delete('/api/clinic/members/{mid}', tags=['clinic'])
+def remove_member(mid: int, user=Depends(current_user), c=Depends(conn)):
+    return services.remove_member(c, user, mid)
 
 
 # ---------------------------------------------------------------- patients
 @app.get('/api/patients', tags=['patients'])
 def list_patients(q: str = '', due: bool = False, user=Depends(current_user), c=Depends(conn)):
-    return services.list_patients(c, user['id'], q, due)
+    return services.list_patients(c, user, q, due)
 
 
 @app.post('/api/patients', tags=['patients'], status_code=201)
 def create_patient(body: PatientIn, user=Depends(current_user), c=Depends(conn)):
-    return services.create_patient(c, user['id'], body)
+    return services.create_patient(c, user, body)
 
 
 @app.get('/api/patients/{pid}', tags=['patients'])
 def get_patient(pid: int, user=Depends(current_user), c=Depends(conn)):
-    return services.get_patient(c, user['id'], pid)
+    return services.get_patient(c, user, pid)
+
+
+@app.get('/api/patients/{pid}/risk', tags=['patients'])
+def patient_risk(pid: int, user=Depends(current_user), c=Depends(conn)):
+    return services.patient_risk(c, user, pid)
 
 
 @app.patch('/api/patients/{pid}', tags=['patients'])
 def update_patient(pid: int, body: PatientUpdate, user=Depends(current_user), c=Depends(conn)):
-    return services.update_patient(c, user['id'], pid, body)
+    return services.update_patient(c, user, pid, body)
 
 
 @app.delete('/api/patients/{pid}', tags=['patients'])
 def delete_patient(pid: int, user=Depends(current_user), c=Depends(conn)):
-    services.delete_patient(c, user['id'], pid)
+    services.delete_patient(c, user, pid)
     return {'ok': True}
 
 
@@ -182,61 +212,83 @@ def delete_patient(pid: int, user=Depends(current_user), c=Depends(conn)):
 @app.post('/api/screenings', tags=['screenings'], status_code=201)
 def create_screening(file: UploadFile = File(...), patient_id: int = Form(...),
                      eye: str = Form('unspecified'), symptoms: str = Form(''), notes: str = Form(''),
+                     hba1c: str = Form(''), rbs: str = Form(''), bp_sys: str = Form(''), bp_dia: str = Form(''),
                      user=Depends(current_user), c=Depends(conn)):
     # plain `def` so the model runs in a worker thread and doesn't block other requests
     data = file.file.read(int(config.MAX_UPLOAD_MB * 1024 * 1024) + 1)
-    return services.create_screening(c, user['id'], patient_id, eye, data, symptoms, notes)
+    vitals = {'hba1c': hba1c, 'rbs': rbs, 'bp_sys': bp_sys, 'bp_dia': bp_dia}
+    return services.create_screening(c, user, patient_id, eye, data, symptoms, notes, vitals)
 
 
 @app.get('/api/screenings', tags=['screenings'])
 def list_screenings(q: str = '', grade: str = '', review: str = '', limit: int = Query(300, le=1000),
                     user=Depends(current_user), c=Depends(conn)):
-    return services.list_screenings(c, user['id'], q, grade, review, limit)
+    return services.list_screenings(c, user, q, grade, review, limit)
+
+
+@app.get('/api/review-queue', tags=['screenings'])
+def review_queue(user=Depends(current_user), c=Depends(conn)):
+    return services.review_queue(c, user)
 
 
 @app.get('/api/screenings/{sid}', tags=['screenings'])
 def get_screening(sid: int, user=Depends(current_user), c=Depends(conn)):
-    return services.get_screening(c, user['id'], sid)
+    return services.get_screening(c, user, sid)
 
 
 @app.get('/api/screenings/{sid}/image/{kind}', tags=['screenings'])
 def get_image(sid: int, kind: str, user=Depends(current_user), c=Depends(conn)):
-    data, mime = services.get_image(c, user['id'], sid, kind)
+    data, mime = services.get_image(c, user, sid, kind)
     return Response(data, media_type=mime, headers={'Cache-Control': 'private, max-age=86400'})
 
 
 @app.get('/api/screenings/{sid}/report.pdf', tags=['screenings'])
 def get_report(sid: int, user=Depends(current_user), c=Depends(conn)):
-    pdf = reports.report_for(c, user['id'], sid, user)
+    pdf = reports.report_for(c, user, sid)
     return Response(pdf, media_type='application/pdf',
                     headers={'Content-Disposition': f'inline; filename="DRisight_report_{sid}.pdf"'})
 
 
 @app.post('/api/screenings/{sid}/review', tags=['screenings'])
 def review(sid: int, body: ReviewIn, user=Depends(current_user), c=Depends(conn)):
-    return services.review_screening(c, user['id'], sid, body, user.get('full_name') or user['username'])
+    return services.review_screening(c, user, sid, body, user.get('full_name') or user['username'])
 
 
 @app.delete('/api/screenings/{sid}', tags=['screenings'])
 def delete_screening(sid: int, user=Depends(current_user), c=Depends(conn)):
-    services.delete_screening(c, user['id'], sid)
+    services.delete_screening(c, user, sid)
     return {'ok': True}
 
 
-# ---------------------------------------------------------------- referrals & dashboard
+# ---------------------------------------------------------------- referrals, reminders, dashboard
 @app.get('/api/referrals', tags=['referrals'])
 def list_referrals(status: str = 'open', user=Depends(current_user), c=Depends(conn)):
-    return services.list_referrals(c, user['id'], status)
+    return services.list_referrals(c, user, status)
 
 
 @app.patch('/api/referrals/{rid}', tags=['referrals'])
 def update_referral(rid: int, body: ReferralUpdate, user=Depends(current_user), c=Depends(conn)):
-    return services.update_referral(c, user['id'], rid, body)
+    return services.update_referral(c, user, rid, body)
+
+
+@app.get('/api/reminders', tags=['reminders'])
+def due_reminders(days: int = Query(7, ge=0, le=60), user=Depends(current_user), c=Depends(conn)):
+    return services.due_reminders(c, user, days)
+
+
+@app.post('/api/reminders', tags=['reminders'], status_code=201)
+def log_reminder(body: ReminderIn, user=Depends(current_user), c=Depends(conn)):
+    return services.log_reminder(c, user, body)
 
 
 @app.get('/api/stats', tags=['dashboard'])
 def stats(user=Depends(current_user), c=Depends(conn)):
-    return services.stats(c, user['id'])
+    return services.stats(c, user)
+
+
+@app.get('/api/library', tags=['knowledge'])
+def library():
+    return services.library()
 
 
 # ---------------------------------------------------------------- website (local / single-server mode)
