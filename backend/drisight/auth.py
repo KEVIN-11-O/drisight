@@ -44,17 +44,27 @@ def user_for_token(c, token):
     if not token:
         return None
     u = c.one('SELECT u.id, u.username, u.full_name, u.facility, u.created_at, u.clinic_id, u.role, '
-              'cl.name AS clinic_name, cl.join_code FROM sessions s JOIN users u ON u.id = s.user_id '
-              'LEFT JOIN clinics cl ON cl.id = u.clinic_id '
+              'u.status_changed_at, u.avatar_updated, CASE WHEN u.avatar IS NULL THEN 0 ELSE 1 END AS has_avatar '
+              'FROM sessions s JOIN users u ON u.id = s.user_id '
               'WHERE s.token_hash = ? AND s.expires_at > ? AND COALESCE(u.active, 1) = 1',
               (_token_hash(token), utcnow()))
     if u is None:
         return None
-    u['role'] = u.get('role') or 'admin'
-    u['can_review'] = u['role'] in ('doctor', 'admin')
-    u['is_admin'] = u['role'] == 'admin'
-    if not u['is_admin']:
-        u.pop('join_code', None)
+    u['role'] = 'doctor' if (u.get('role') or 'admin') == 'admin' else u['role']   # v2 accounts -> doctor
+    u['is_doctor'] = u['role'] == 'doctor'
+    u['has_avatar'] = bool(u['has_avatar'])
+    u['active'] = True
+    return u
+
+
+def user_for_token_by_id(c, uid):
+    """Same shape as user_for_token, for returning the updated profile."""
+    u = c.one('SELECT id, username, full_name, facility, created_at, clinic_id, role, status_changed_at, avatar_updated, '
+              'CASE WHEN avatar IS NULL THEN 0 ELSE 1 END AS has_avatar FROM users WHERE id = ?', (uid,))
+    u['role'] = 'doctor' if (u.get('role') or 'admin') == 'admin' else u['role']
+    u['is_doctor'] = u['role'] == 'doctor'
+    u['has_avatar'] = bool(u['has_avatar'])
+    u['active'] = True
     return u
 
 

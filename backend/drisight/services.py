@@ -1,9 +1,11 @@
 """Business logic. Each function takes an open connection `c` and the logged-in user `u`.
 
-Data belongs to a clinic: every query is filtered by the user's clinic_id, so members of one
-clinic share patients and never see another clinic's records.
-Roles: health_worker (screens patients), doctor (also reviews results), admin (also manages
-the clinic and its members).
+Every account is private: each user gets an internal data space (stored in
+the `clinics` table) when signing up, and every query is filtered by it, so an account only
+ever sees its own patients.
+Roles: health_worker or doctor (chosen at sign-up, changeable in Account settings). Doctors
+review results under their own name; health workers can record a doctor's review by
+entering the doctor's name. Accounts upgraded from v2 have the role "admin", treated as doctor.
 """
 import hmac
 import json
@@ -15,31 +17,25 @@ from .db import days_from_now, new_join_code, today, utcnow
 
 
 class ServiceError(Exception):
-    def __init__(self, status, message):
+    def __init__(self, status, message, code=None):
         super().__init__(message)
         self.status = status
         self.message = message
+        self.code = code
 
 
 def _404(what='Record'):
     return ServiceError(404, f'{what} not found.')
 
 
-def _need_review_rights(u):
-    if u.get('role') not in ('doctor', 'admin'):
-        raise ServiceError(403, 'Only doctors and clinic admins can do this.')
-
-
-def _need_admin(u):
-    if u.get('role') != 'admin':
-        raise ServiceError(403, 'Only the clinic admin can do this.')
-
-
-ROLE_NAMES = {'health_worker': 'Health worker', 'doctor': 'Doctor', 'admin': 'Clinic admin'}
+def is_doctor(u):
+    return u.get('role') in ('doctor', 'admin')
 
 
 # ================================================================ accounts
 def register(c, body):
+    if config.INVITE_CODE and not hmac.compare_digest(body.invite.strip(), config.INVITE_CODE):
+        raise ServiceError(403, 'A valid invite code is needed to create an account.')
     username = body.username.strip().lower()
     if not username.replace('_', '').replace('.', '').replace('-', '').isalnum():
         raise ServiceError(400, 'Username can use letters, numbers, dot, dash and underscore only.')
@@ -47,23 +43,13 @@ def register(c, body):
         raise ServiceError(400, 'Username must be 3 to 30 characters.')
     if c.one('SELECT id FROM users WHERE username = ?', (username,)):
         raise ServiceError(409, 'That username is already taken.')
-    if body.mode == 'join':
-        code = body.join_code.strip().upper()
-        clinic = c.one('SELECT id, name FROM clinics WHERE join_code = ?', (code,)) if code else None
-        if clinic is None:
-            raise ServiceError(400, 'That clinic code was not found. Ask your clinic admin for the 6-character code.')
-        clinic_id, role = clinic['id'], 'health_worker'
-        facility = body.facility.strip() or clinic['name']
-    else:
-        if config.INVITE_CODE and not hmac.compare_digest(body.invite.strip(), config.INVITE_CODE):
-            raise ServiceError(403, 'A valid invite code is needed to create a new clinic.')
-        name = body.clinic_name.strip() or body.facility.strip() or f"{body.full_name.strip() or username}'s clinic"
-        clinic_id = c.insert('INSERT INTO clinics (name, join_code, created_at) VALUES (?,?,?)',
-                             (name, new_join_code(c), utcnow()))
-        role, facility = 'admin', body.facility.strip() or name
+    facility = body.facility.strip()
+    # every account gets its own private data space (internal only, never shown)
+    ws = c.insert('INSERT INTO clinics (name, join_code, created_at) VALUES (?,?,?)',
+                  (username, new_join_code(c), utcnow()))
     uid = c.insert('INSERT INTO users (username, password_hash, full_name, facility, clinic_id, role, active, '
                    'created_at) VALUES (?,?,?,?,?,?,1,?)',
-                   (username, auth.hash_pw(body.password), body.full_name.strip(), facility, clinic_id, role, utcnow()))
+                   (username, auth.hash_pw(body.password), body.full_name.strip(), facility, ws, body.role, utcnow()))
     return auth.create_session(c, uid)
 
 
@@ -76,16 +62,72 @@ def login(c, body, ip=''):
     if row is None or not auth.check_pw(body.password, row['password_hash']):
         auth.login_limiter.fail(key)
         raise ServiceError(401, 'Wrong username or password.')
-    if row.get('active') == 0:
-        raise ServiceError(403, 'This account has been removed from its clinic. Contact your clinic admin.')
     auth.login_limiter.reset(key)
+    if row.get('active') == 0:
+        raise ServiceError(403, 'This account is deactivated. Reactivate it to log in; your patients and '
+                                'screenings are still saved.', code='deactivated')
     return auth.create_session(c, row['id'])
+
+
+def reactivate(c, body, ip=''):
+    """Log in to a deactivated account and switch it back on."""
+    username = body.username.strip().lower()
+    key = f'{ip}|{username}'
+    if auth.login_limiter.blocked(key):
+        raise ServiceError(429, 'Too many failed attempts. Please wait 10 minutes and try again.')
+    row = c.one('SELECT id, password_hash FROM users WHERE username = ?', (username,))
+    if row is None or not auth.check_pw(body.password, row['password_hash']):
+        auth.login_limiter.fail(key)
+        raise ServiceError(401, 'Wrong username or password.')
+    auth.login_limiter.reset(key)
+    c.exec('UPDATE users SET active = 1, status_changed_at = ? WHERE id = ?', (utcnow(), row['id']))
+    return auth.create_session(c, row['id'])
+
+
+def deactivate(c, u, password):
+    row = c.one('SELECT password_hash FROM users WHERE id = ?', (u['id'],))
+    if not auth.check_pw(password, row['password_hash']):
+        raise ServiceError(400, 'Password is wrong.')
+    c.exec('UPDATE users SET active = 0, status_changed_at = ? WHERE id = ?', (utcnow(), u['id']))
+    c.exec('DELETE FROM sessions WHERE user_id = ?', (u['id'],))
+
+
+AVATAR_MAX_MB = 5
+
+
+def set_avatar(c, u, data):
+    if not data:
+        raise ServiceError(400, 'Choose a picture.')
+    if len(data) > AVATAR_MAX_MB * 1024 * 1024:
+        raise ServiceError(413, f'Picture is larger than {AVATAR_MAX_MB} MB.')
+    img = model.decode(data)
+    if img is None:
+        raise ServiceError(400, 'Could not read the picture. Use a JPG or PNG image.')
+    h, w = img.shape[:2]
+    side = min(h, w)
+    img = img[(h - side) // 2:(h - side) // 2 + side, (w - side) // 2:(w - side) // 2 + side]   # centre square
+    import cv2
+    img = cv2.resize(img, (256, 256), interpolation=cv2.INTER_AREA)
+    c.exec('UPDATE users SET avatar = ?, avatar_updated = ? WHERE id = ?', (model.to_jpeg(img, 86), utcnow(), u['id']))
+
+
+def remove_avatar(c, u):
+    c.exec('UPDATE users SET avatar = NULL, avatar_updated = ? WHERE id = ?', (utcnow(), u['id']))
+
+
+def get_avatar(c, u):
+    row = c.one('SELECT avatar FROM users WHERE id = ?', (u['id'],))
+    if row is None or row['avatar'] is None:
+        raise _404('Profile picture')
+    return row['avatar']
 
 
 def update_profile(c, u, body):
     c.exec('UPDATE users SET full_name = ?, facility = ? WHERE id = ?',
            (body.full_name.strip(), body.facility.strip(), u['id']))
-    return c.one('SELECT id, username, full_name, facility, created_at, role FROM users WHERE id = ?', (u['id'],))
+    if body.role:
+        c.exec('UPDATE users SET role = ? WHERE id = ?', (body.role, u['id']))
+    return auth.user_for_token_by_id(c, u['id'])
 
 
 def change_password(c, u, body, keep_token=None):
@@ -95,88 +137,6 @@ def change_password(c, u, body, keep_token=None):
     c.exec('UPDATE users SET password_hash = ? WHERE id = ?', (auth.hash_pw(body.new), u['id']))
     if keep_token:
         c.exec('DELETE FROM sessions WHERE user_id = ? AND token_hash <> ?', (u['id'], auth._token_hash(keep_token)))
-
-
-def delete_account(c, u, password):
-    row = c.one('SELECT password_hash FROM users WHERE id = ?', (u['id'],))
-    if not auth.check_pw(password, row['password_hash']):
-        raise ServiceError(400, 'Password is wrong.')
-    others = c.value('SELECT COUNT(*) AS n FROM users WHERE clinic_id = ? AND id <> ? AND COALESCE(active, 1) = 1',
-                     (u['clinic_id'], u['id'])) or 0
-    if others:
-        if u['role'] == 'admin' and not c.value("SELECT COUNT(*) AS n FROM users WHERE clinic_id = ? AND id <> ? "
-                                                "AND role = 'admin' AND COALESCE(active, 1) = 1", (u['clinic_id'], u['id'])):
-            raise ServiceError(400, 'Make another member a clinic admin before deleting your account.')
-        # keep the clinic's records: hand them to another member
-        heir = c.value('SELECT id FROM users WHERE clinic_id = ? AND id <> ? AND COALESCE(active, 1) = 1 ORDER BY id',
-                       (u['clinic_id'], u['id']))
-        for t in ('patients', 'screenings', 'referrals'):
-            c.exec(f'UPDATE {t} SET user_id = ? WHERE user_id = ?', (heir, u['id']))
-        c.exec('UPDATE reminders SET user_id = NULL WHERE user_id = ?', (u['id'],))
-    else:
-        for t in ('reminders', 'referrals', 'screenings', 'patients'):
-            c.exec(f'DELETE FROM {t} WHERE clinic_id = ?', (u['clinic_id'],))
-    c.exec('DELETE FROM sessions WHERE user_id = ?', (u['id'],))
-    c.exec('DELETE FROM users WHERE id = ?', (u['id'],))
-    if not others:
-        c.exec('DELETE FROM clinics WHERE id = ?', (u['clinic_id'],))
-
-
-# ================================================================ clinic & members
-def get_clinic(c, u):
-    cl = c.one('SELECT id, name, join_code, created_at FROM clinics WHERE id = ?', (u['clinic_id'],))
-    if u['role'] != 'admin':
-        cl.pop('join_code', None)
-    members = c.all('SELECT id, username, full_name, role, created_at, COALESCE(active, 1) AS active FROM users '
-                    'WHERE clinic_id = ? ORDER BY active DESC, role, full_name', (u['clinic_id'],))
-    for m in members:
-        m['role_name'] = ROLE_NAMES.get(m['role'], m['role'])
-        m['screenings'] = c.value('SELECT COUNT(*) AS n FROM screenings WHERE user_id = ?', (m['id'],)) or 0
-        m['reviews'] = c.value('SELECT COUNT(*) AS n FROM screenings WHERE clinic_id = ? AND reviewed_by IN (?, ?)',
-                               (u['clinic_id'], m['full_name'] or '', m['username'])) or 0
-    cl['members'] = members
-    return cl
-
-
-def update_clinic(c, u, body):
-    _need_admin(u)
-    c.exec('UPDATE clinics SET name = ? WHERE id = ?', (body.name.strip(), u['clinic_id']))
-    return get_clinic(c, u)
-
-
-def regenerate_code(c, u):
-    _need_admin(u)
-    c.exec('UPDATE clinics SET join_code = ? WHERE id = ?', (new_join_code(c), u['clinic_id']))
-    return get_clinic(c, u)
-
-
-def _member(c, u, mid):
-    m = c.one('SELECT id, role FROM users WHERE id = ? AND clinic_id = ?', (mid, u['clinic_id']))
-    if m is None:
-        raise _404('Member')
-    return m
-
-
-def set_member_role(c, u, mid, body):
-    _need_admin(u)
-    m = _member(c, u, mid)
-    if m['role'] == 'admin' and body.role != 'admin':
-        admins = c.value("SELECT COUNT(*) AS n FROM users WHERE clinic_id = ? AND role = 'admin' AND COALESCE(active,1)=1",
-                         (u['clinic_id'],))
-        if admins <= 1:
-            raise ServiceError(400, 'A clinic needs at least one admin.')
-    c.exec('UPDATE users SET role = ? WHERE id = ?', (body.role, mid))
-    return get_clinic(c, u)
-
-
-def remove_member(c, u, mid):
-    _need_admin(u)
-    if mid == u['id']:
-        raise ServiceError(400, 'You cannot remove yourself. Use "Delete account" instead.')
-    _member(c, u, mid)
-    c.exec('UPDATE users SET active = 0 WHERE id = ?', (mid,))
-    c.exec('DELETE FROM sessions WHERE user_id = ?', (mid,))
-    return get_clinic(c, u)
 
 
 # ================================================================ patients
@@ -321,7 +281,6 @@ def update_patient(c, u, pid, body):
 
 
 def delete_patient(c, u, pid):
-    _need_review_rights(u)
     _patient_row(c, u, pid)
     for t in ('reminders', 'referrals', 'screenings'):
         c.exec(f'DELETE FROM {t} WHERE patient_id = ? AND clinic_id = ?', (pid, u['clinic_id']))
@@ -482,7 +441,6 @@ def list_screenings(c, u, q='', grade='', review='', limit=300):
 
 
 def review_queue(c, u):
-    _need_review_rights(u)
     rows = list_screenings(c, u, review='pending', limit=500)
     for r in rows:
         r['priority'] = 3 if r['grade'] >= 3 else 2 if r['grade'] == 2 else 1 if r['uncertain'] else 0
@@ -511,7 +469,7 @@ def get_screening(c, u, sid):
     s['references'] = clinical.REFERENCES
     s['has_annotated'] = bool(c.value('SELECT CASE WHEN annot_img IS NULL THEN 0 ELSE 1 END AS x FROM screenings '
                                       'WHERE id = ?', (sid,)))
-    s['can_review'] = u.get('role') in ('doctor', 'admin')
+    s['is_doctor'] = is_doctor(u)
     return s
 
 
@@ -527,8 +485,9 @@ def get_image(c, u, sid, kind):
 
 
 def review_screening(c, u, sid, body, reviewer_default):
-    _need_review_rights(u)
     get_screening(c, u, sid)
+    if not is_doctor(u) and not body.reviewer.strip():
+        raise ServiceError(400, "Enter the name of the doctor who reviewed this result.")
     grade = body.grade if body.status == 'disagree' else None
     if body.status == 'disagree' and grade is None:
         raise ServiceError(400, 'Choose the grade the clinician assigned.')
@@ -550,7 +509,6 @@ def review_screening(c, u, sid, body, reviewer_default):
 
 
 def delete_screening(c, u, sid):
-    _need_review_rights(u)
     get_screening(c, u, sid)
     c.exec('DELETE FROM referrals WHERE screening_id = ? AND clinic_id = ?', (sid, u['clinic_id']))
     c.exec('DELETE FROM screenings WHERE id = ? AND clinic_id = ?', (sid, u['clinic_id']))
@@ -588,13 +546,13 @@ def update_referral(c, u, rid, body):
 
 # ================================================================ follow-up reminders
 MESSAGES = {
-    ('rescreen', 'en'): ('Namaste {name}, this is {clinic} (DRisight). Your diabetic eye screening is due on {date}. '
+    ('rescreen', 'en'): ('Namaste {name}, this is {clinic}. Your diabetic eye screening is due on {date}. '
                          'Please visit the clinic for a quick retina check. Regular checks protect your eyesight.'),
-    ('rescreen', 'hi'): ('नमस्ते {name}, यह {clinic} (DRisight) की ओर से संदेश है। आपकी मधुमेह की आँखों की जाँच {date} को होनी है। '
+    ('rescreen', 'hi'): ('नमस्ते {name}, यह {clinic} की ओर से संदेश है। आपकी मधुमेह की आँखों की जाँच {date} को होनी है। '
                          'कृपया रेटिना की जाँच के लिए क्लिनिक आएँ। नियमित जाँच से आँखों की रोशनी सुरक्षित रहती है।'),
-    ('referral', 'en'): ('Namaste {name}, this is {clinic} (DRisight). Your eye screening found changes that need an eye '
+    ('referral', 'en'): ('Namaste {name}, this is {clinic}. Your eye screening found changes that need an eye '
                          'specialist. Please visit {facility} by {date}. Treatment at this stage can save your sight.'),
-    ('referral', 'hi'): ('नमस्ते {name}, यह {clinic} (DRisight) की ओर से संदेश है। आपकी आँखों की जाँच में ऐसे बदलाव मिले हैं '
+    ('referral', 'hi'): ('नमस्ते {name}, यह {clinic} की ओर से संदेश है। आपकी आँखों की जाँच में ऐसे बदलाव मिले हैं '
                          'जिनके लिए नेत्र विशेषज्ञ को दिखाना ज़रूरी है। कृपया {date} तक {facility} जाएँ। समय पर इलाज से आँखों की रोशनी बचाई जा सकती है।'),
 }
 
@@ -616,7 +574,8 @@ def _fmt_day(s):
 
 
 def due_reminders(c, u, days=7):
-    clinic = c.value('SELECT name FROM clinics WHERE id = ?', (u['clinic_id'],)) or 'your clinic'
+    fac = (u.get('facility') or '').strip()
+    clinic = f'{fac} (DRisight)' if fac else 'DRisight eye screening'
     horizon = (today() + timedelta(days=days)).isoformat()
     t = today().isoformat()
     items = []

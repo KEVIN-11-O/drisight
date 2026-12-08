@@ -19,7 +19,7 @@ os.environ['SQLITE_PATH'] = os.path.join(TMP, 'test.db')
 os.environ.pop('DATABASE_URL', None)
 
 from drisight import auth, config, db, model, reports, services  # noqa: E402
-from drisight.schemas import (LoginIn, MemberUpdate, PasswordIn, PatientIn, PatientUpdate,  # noqa: E402
+from drisight.schemas import (LoginIn, PasswordIn, PatientIn, PatientUpdate, ProfileIn,  # noqa: E402
                               ReferralUpdate, RegisterIn, ReminderIn, ReviewIn)
 from drisight.services import ServiceError  # noqa: E402
 
@@ -61,22 +61,10 @@ def setup_module(_=None):
     db.init_db()
 
 
-def _clinic(c, name='asha1', pw='secret123'):
-    """Create a clinic; returns the admin user."""
-    token = services.register(c, RegisterIn(username=name, password=pw, full_name='Asha Admin', facility='PHC Rampur',
-                                            clinic_name='PHC Rampur'))
+def _account(c, name='asha1', role='health_worker', pw='secret123'):
+    token = services.register(c, RegisterIn(username=name, password=pw, full_name=name.title(), facility='PHC Rampur',
+                                            role=role))
     return auth.user_for_token(c, token)
-
-
-def _join(c, admin, name, role='health_worker'):
-    code = c.value('SELECT join_code FROM clinics WHERE id = ?', (admin['clinic_id'],))
-    tok = services.register(c, RegisterIn(username=name, password='secret123', full_name=name.title(), mode='join',
-                                          join_code=code.lower()))
-    u = auth.user_for_token(c, tok)
-    if role != 'health_worker':
-        services.set_member_role(c, admin, u['id'], MemberUpdate(role=role))
-        u = auth.user_for_token(c, tok)
-    return u
 
 
 def _patient(c, u, **kw):
@@ -96,15 +84,13 @@ def _err(fn, status):
     raise AssertionError(f'expected error {status}')
 
 
-def test_accounts_and_clinics():
+def test_accounts_and_roles():
     with db.connect() as c:
-        a = _clinic(c, 'admin_a')
-        assert a['role'] == 'admin' and a['clinic_name'] == 'PHC Rampur' and len(a['join_code']) == 6
-        _err(lambda: _clinic(c, 'Admin_A'), 409)
-        w = _join(c, a, 'worker_a')
-        assert w['clinic_id'] == a['clinic_id'] and w['role'] == 'health_worker' and 'join_code' not in w
-        _err(lambda: services.register(c, RegisterIn(username='lost', password='secret123', mode='join',
-                                                      join_code='ZZZZZZ')), 400)
+        w = _account(c, 'worker_a')
+        d = _account(c, 'doctor_a', 'doctor')
+        assert w['role'] == 'health_worker' and not w['is_doctor'] and d['is_doctor']
+        assert w['clinic_id'] != d['clinic_id']                     # separate personal workspaces
+        _err(lambda: _account(c, 'Worker_A'), 409)
         t = services.login(c, LoginIn(username='WORKER_A', password='secret123'), '1.1.1.1')
         assert auth.user_for_token(c, t)['id'] == w['id']
         for _ in range(8):
@@ -115,14 +101,28 @@ def test_accounts_and_clinics():
         _err(lambda: services.login(c, LoginIn(username='worker_a', password='secret123'), '2.2.2.2'), 429)
         services.change_password(c, w, PasswordIn(old='secret123', new='newpass99'), keep_token=t)
         assert auth.user_for_token(c, t) is not None
-        # members: worker cannot manage, admin can; last admin protected
-        _err(lambda: services.set_member_role(c, w, a['id'], MemberUpdate(role='health_worker')), 403)
-        _err(lambda: services.set_member_role(c, a, a['id'], MemberUpdate(role='doctor')), 400)
-        cl = services.regenerate_code(c, a)
-        assert len(cl['members']) == 2
-        services.remove_member(c, a, w['id'])
-        assert auth.user_for_token(c, t) is None
-        _err(lambda: services.login(c, LoginIn(username='worker_a', password='newpass99'), '3.3.3.3'), 403)
+        services.update_profile(c, w, ProfileIn(full_name='Asha', facility='PHC Sonpur', role='doctor'))
+        assert auth.user_for_token(c, t)['role'] == 'doctor'
+        # deactivate keeps every record; logging in is refused until the account is reactivated
+        p = _patient(c, d)
+        dtok = services.login(c, LoginIn(username='doctor_a', password='secret123'), '5.5.5.5')
+        _err(lambda: services.deactivate(c, d, 'wrong'), 400)
+        services.deactivate(c, d, 'secret123')
+        assert auth.user_for_token(c, dtok) is None
+        e = _err(lambda: services.login(c, LoginIn(username='doctor_a', password='secret123'), '5.5.5.5'), 403)
+        assert e.code == 'deactivated'
+        _err(lambda: services.reactivate(c, LoginIn(username='doctor_a', password='nope'), '5.5.5.6'), 401)
+        d2 = auth.user_for_token(c, services.reactivate(c, LoginIn(username='doctor_a', password='secret123'), '5.5.5.5'))
+        assert d2['id'] == d['id'] and services.get_patient(c, d2, p['id'])['name'] == 'Ramesh Kumar'
+        services.login(c, LoginIn(username='doctor_a', password='secret123'), '5.5.5.5')
+        # optional profile picture
+        assert d2['has_avatar'] is False
+        _err(lambda: services.set_avatar(c, d2, b'not an image'), 400)
+        services.set_avatar(c, d2, fake_fundus(1, size=500))
+        av = services.get_avatar(c, d2)
+        assert av[:2] == b'\xff\xd8' and auth.user_for_token_by_id(c, d2['id'])['has_avatar'] is True
+        services.remove_avatar(c, d2)
+        _err(lambda: services.get_avatar(c, d2), 404)
 
 
 def test_invite_code():
@@ -136,31 +136,29 @@ def test_invite_code():
         config.INVITE_CODE = old
 
 
-def test_patients_shared_in_clinic_and_isolated():
+def test_patients_private_per_account():
     with db.connect() as c:
-        a = _clinic(c, 'iso_a')
-        w = _join(c, a, 'iso_worker')
-        other = _clinic(c, 'iso_other')
-        p = _patient(c, w)
+        a = _account(c, 'iso_a')
+        other = _account(c, 'iso_other', 'doctor')
+        p = _patient(c, a)
         assert p['code'] == 'P0001' and p['on_insulin'] is True and p['gender'] == 'male'
         assert p['address'].startswith('12 Main') and p['age'] >= 57
-        assert services.get_patient(c, a, p['id'])['name'] == 'Ramesh Kumar'          # shared in clinic
-        _err(lambda: services.get_patient(c, other, p['id']), 404)                    # isolated across clinics
+        _err(lambda: services.get_patient(c, other, p['id']), 404)
         assert services.list_patients(c, other) == []
+        assert _patient(c, other)['code'] == 'P0001'                  # numbering is per account
         p2 = _patient(c, a, code='rmp-22', name='Sita Devi', gender='female', address='Ward 4, Sonpur')
         assert p2['code'] == 'RMP-22'
-        _err(lambda: _patient(c, w, code='RMP-22'), 409)
-        _err(lambda: _patient(c, w, dob='2999-01-01'), 400)
-        assert [x['name'] for x in services.list_patients(c, w, 'sonpur')] == ['Sita Devi']
-        up = services.update_patient(c, w, p['id'], PatientUpdate(hba1c=7.2, dob='1970-01-01'))
+        _err(lambda: _patient(c, a, code='RMP-22'), 409)
+        _err(lambda: _patient(c, a, dob='2999-01-01'), 400)
+        assert [x['name'] for x in services.list_patients(c, a, 'sonpur')] == ['Sita Devi']
+        up = services.update_patient(c, a, p['id'], PatientUpdate(hba1c=7.2, dob='1970-01-01'))
         assert up['hba1c'] == 7.2 and up['dob'] == '1970-01-01'
-        _err(lambda: services.delete_patient(c, w, p['id']), 403)                      # workers cannot delete
         services.delete_patient(c, a, p2['id'])
 
 
 def test_quality_rejects_bad_images():
     with db.connect() as c:
-        u = _clinic(c, 'q_user')
+        u = _account(c, 'q_user')
         p = _patient(c, u)
         for kw, word in ((dict(blur=True), 'blurry'), (dict(dark=True), 'dark')):
             e = _err(lambda: services.create_screening(c, u, p['id'], 'left', fake_fundus(1, **kw)), 422)
@@ -171,9 +169,7 @@ def test_quality_rejects_bad_images():
 
 def test_screening_analysis_review_report():
     with db.connect() as c:
-        a = _clinic(c, 'flow_admin')
-        w = _join(c, a, 'flow_worker')
-        doc = _join(c, a, 'flow_doctor', 'doctor')
+        w = _account(c, 'flow_worker')
         p = _patient(c, w)
         results = []
         for seed in range(4):
@@ -200,13 +196,12 @@ def test_screening_analysis_review_report():
         assert full['risk']['level'] in ('Low', 'Moderate', 'High', 'Very high') and full['risk']['factors']
         assert any(f['factor'] == 'Blood pressure' for f in full['risk']['factors'])
 
-        # worker cannot review; doctor can, and a regrade opens a referral
-        _err(lambda: services.review_screening(c, w, results[0]['id'], ReviewIn(status='agree'), 'x'), 403)
-        _err(lambda: services.review_queue(c, w), 403)
-        q = services.review_queue(c, doc)
+        # a health worker must name the doctor when recording a review; a regrade opens a referral
+        _err(lambda: services.review_screening(c, w, results[0]['id'], ReviewIn(status='agree'), 'x'), 400)
+        q = services.review_queue(c, w)
         assert len(q) == 4
-        rv = services.review_screening(c, doc, results[0]['id'], ReviewIn(status='disagree', grade=3,
-                                                                          note='Many haemorrhages'), 'Dr. Rao')
+        rv = services.review_screening(c, w, results[0]['id'], ReviewIn(status='disagree', grade=3,
+                                                                        note='Many haemorrhages', reviewer='Dr. Rao'), 'x')
         assert rv['final_grade'] == 3 and rv['evidence']['grade'] == 3
         refs = services.list_referrals(c, w, 'open')
         assert len(refs) == 1
@@ -228,10 +223,9 @@ def test_screening_analysis_review_report():
         assert pdf[:5] == b'%PDF-' and len(pdf) > 40_000
         Path(TMP, 'sample_report.pdf').write_bytes(pdf)
 
-        _err(lambda: services.delete_screening(c, w, results[-1]['id']), 403)
-        services.delete_screening(c, doc, results[-1]['id'])
-        services.delete_patient(c, a, p['id'])
-        assert c.value('SELECT COUNT(*) AS n FROM screenings WHERE clinic_id = ?', (a['clinic_id'],)) == 0
+        services.delete_screening(c, w, results[-1]['id'])
+        services.delete_patient(c, w, p['id'])
+        assert c.value('SELECT COUNT(*) AS n FROM screenings WHERE clinic_id = ?', (w['clinic_id'],)) == 0
 
 
 def test_ai_referral_escalation():
@@ -241,7 +235,7 @@ def test_ai_referral_escalation():
         return lambda bgr: (np.array(probs, float), real(bgr)[1])
     try:
         with db.connect() as c:
-            u = _clinic(c, 'ref_user')
+            u = _account(c, 'ref_user')
             p = _patient(c, u)
             model.predict = fake([.05, .1, .7, .1, .05])
             s1 = services.create_screening(c, u, p['id'], 'left', fake_fundus(3))
@@ -296,7 +290,7 @@ def test_upgrade_from_v2():
             assert c.value("SELECT value FROM meta WHERE key = 'schema_version'") == '3'
             tok = services.login(c, LoginIn(username='kev', password='oldpass1'), '9.9.9.9')
             u = auth.user_for_token(c, tok)
-            assert u['role'] == 'admin' and u['clinic_name'] == 'PHC Kev'
+            assert u['role'] == 'doctor' and u['facility'] == 'PHC Kev'
             ps = services.list_patients(c, u)
             assert len(ps) == 1 and ps[0]['gender'] == 'female' and ps[0]['address'] == 'Rampur' and ps[0]['age'] == 61
             pat = services.get_patient(c, u, ps[0]['id'])

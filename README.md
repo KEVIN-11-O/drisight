@@ -28,8 +28,8 @@ DRisight helps frontline health workers grade diabetic retinopathy from a fundus
 
 | Module | What it does |
 |---|---|
-| **Clinic teams and roles** | Accounts belong to a clinic. *Clinic admin* creates the clinic and shares a 6-character join code; *health workers* screen; *doctors* also review. Patients are shared within a clinic and isolated from other clinics. |
-| **Doctor review queue** | Pending results sorted by urgency (severe → referable → uncertain). Only doctors/admins can review or delete. |
+| **Roles** | Sign-up asks *Health worker* or *Doctor* (changeable in Account). Each account is private: it sees only its own patients. |
+| **Doctor review queue** | Unreviewed results sorted by urgency (severe → referable → uncertain). Doctors review under their own name; health workers can record a doctor's review by entering the doctor's name. |
 | **Second opinions** | Every photo is checked by (1) the AI model, (2) a stability re-test on 4 altered copies of the photo, (3) an independent lesion analysis (image processing, no AI). Disagreement flags the result for review. |
 | **Explained images** | Three panels (photo, Grad-CAM heatmap, annotated findings with optic disc and macula labelled), colour key and a plain-language summary. Click to zoom. |
 | **Evidence panel** | For each grade, figures from several published studies (ETDRS, UK EMR, DRCR Protocol AA, SMART-India, DCCT, UKPDS, WESDR) side by side, each with a clickable source link. |
@@ -40,10 +40,12 @@ DRisight helps frontline health workers grade diabetic retinopathy from a fundus
 | **Camera scan** | Live camera capture in the browser (for a smartphone fundus adapter or a USB fundus camera) with real-time focus, light and framing checks and optional auto-capture. Requires https. |
 | **Multi-page PDF report** | Summary, explained images, reference comparison, evidence and risk profile, and the full visit history with observations, a trend chart and past photos. |
 | **Patient details** | Date of birth (age is calculated), gender, address. |
+| **Profile picture** | Optional; add at sign-up or in Account (cropped to a square, stored in the database). |
+| **Account status** | Accounts are never deleted. *Deactivate* signs the user out and keeps every record; logging in again offers *Reactivate*. |
 
-Upgrading: the backend upgrades the database automatically on start (schema v3). Existing accounts each become the admin of their own clinic; `sex`/`village` are copied to `gender`/`address`.
+Upgrading: the backend upgrades the database automatically on start (schema v3). Existing accounts keep their patients and start with the Doctor role; `sex`/`village` are copied to `gender`/`address`.
 
-New API routes: `/api/clinic`, `/api/clinic/members/{id}`, `/api/clinic/new-code`, `/api/review-queue`, `/api/patients/{id}/risk`, `/api/reminders`, `/api/library`, `/api/screenings/{id}/image/annotated`. Registration takes `mode: "create" | "join"` with `clinic_name` or `join_code`.
+New API routes: `/api/auth/avatar` (GET/POST/DELETE), `/api/auth/deactivate`, `/api/auth/reactivate`, `/api/review-queue`, `/api/patients/{id}/risk`, `/api/reminders`, `/api/library`, `/api/screenings/{id}/image/annotated`. Registration takes `role: "health_worker" | "doctor"`.
 
 ## Architecture (all free tiers)
 

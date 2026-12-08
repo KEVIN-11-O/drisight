@@ -4,7 +4,7 @@
   const $ = (s, el = document) => el.querySelector(s);
   const $$ = (s, el = document) => [...el.querySelectorAll(s)];
   const LABELS = ['No DR', 'Mild', 'Moderate', 'Severe', 'Proliferative DR'];
-  const ROLE = { health_worker: 'Health worker', doctor: 'Doctor', admin: 'Clinic admin' };
+  const ROLE = { health_worker: 'Health worker', doctor: 'Doctor', admin: 'Doctor' };
   const GENDER = { female: 'Female', male: 'Male', transgender: 'Transgender', other: 'Other', prefer_not: 'Prefer not to say' };
   const view = $('#view');
   let ME = null, CFG = { symptoms: [], max_upload_mb: 10 };
@@ -41,7 +41,7 @@
   const qs = o => { const p = new URLSearchParams(); for (const [k, v] of Object.entries(o)) if (v !== '' && v != null) p.set(k, v); const s = p.toString(); return s ? '?' + s : ''; };
   const debounce = (fn, ms = 250) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
   const srcLink = s => `<a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.title)}</a>`;
-  const canReview = () => ME && (ME.role === 'doctor' || ME.role === 'admin');
+  const isDoctor = () => ME && (ME.role === 'doctor' || ME.role === 'admin');
 
   // ------------------------------------------------------------ dialogs
   function open(id, title, html) {
@@ -58,7 +58,7 @@
   }
 
   // ------------------------------------------------------------ router
-  const routes = { overview, screen, patients, patient, referrals, screenings, review, reminders, clinic, learn, account };
+  const routes = { overview, screen, patients, patient, referrals, screenings, review, reminders, learn, account };
   function parse() {
     const h = location.hash.replace(/^#\/?/, '') || 'overview';
     const [path, query] = h.split('?');
@@ -93,7 +93,7 @@
       const el = $('#refCount');
       el.hidden = !st.overdue_referrals; el.textContent = st.overdue_referrals;
       const rv = $('#revCount');
-      if (rv) { rv.hidden = !st.pending_reviews || !canReview(); rv.textContent = st.pending_reviews; }
+      if (rv) { rv.hidden = !st.awaiting_review; rv.textContent = st.awaiting_review; rv.title = 'flagged results awaiting review'; }
       const rm = $('#remCount');
       if (rm) { rm.hidden = !st.reminders_due; rm.textContent = st.reminders_due; }
       return st;
@@ -122,9 +122,9 @@
     const name = (ME.full_name || ME.username).split(' ')[0];
     const needsReview = toReview.filter(s => s.grade >= 2 || s.uncertain);
     if (!st.screenings && !st.patients) {
-      view.innerHTML = `<div class="ph"><div><h1>Welcome, ${esc(name)}</h1><p>${esc(ME.clinic_name || '')} · ${esc(ROLE[ME.role])}</p></div></div>
+      view.innerHTML = `<div class="ph"><div><h1>Welcome, ${esc(name)}</h1><p>${esc(ROLE[ME.role])}${ME.facility ? ' · ' + esc(ME.facility) : ''}</p></div></div>
         <div class="panel empty"><b>No screenings yet</b>Register a patient and upload or scan a retinal photo to run your first screening.
-        <div class="btns" style="justify-content:center"><a class="btn" href="#/screen">Start a screening</a>${ME.role === 'admin' ? '<a class="btn ghost" href="#/clinic">Invite your team</a>' : ''}</div></div>`;
+        <div class="btns" style="justify-content:center"><a class="btn" href="#/screen">Start a screening</a></div></div>`;
       return;
     }
     const maxW = Math.max(1, ...st.per_week), maxC = Math.max(1, ...st.counts);
@@ -134,12 +134,12 @@
       ...duePts.slice(0, 8).map(p => ({ html: `<span class="tag">Re-screen</span><a href="#/screen?patient=${p.id}">${esc(p.name)}</a>`, when: p.n_screenings ? due(p.next_due) : 'Never screened' })),
     ];
     view.innerHTML = `
-      <div class="ph"><div><h1>Welcome, ${esc(name)}</h1><p>${esc(ME.clinic_name || '')} · ${esc(ROLE[ME.role])} · ${fmtDate(new Date().toISOString())}</p></div>
+      <div class="ph"><div><h1>Welcome, ${esc(name)}</h1><p>${esc(ROLE[ME.role])}${ME.facility ? ' · ' + esc(ME.facility) : ''} · ${fmtDate(new Date().toISOString())}</p></div>
         <div class="actions"><a class="btn" href="#/screen">New screening</a></div></div>
       <div class="tiles">
         <a class="tile" href="#/screenings"><b>${st.screenings}</b><span>Screenings</span></a>
         <a class="tile" href="#/patients"><b>${st.patients}</b><span>Patients</span>${st.due_rescreening ? `<em>${st.due_rescreening} due for re-screening</em>` : ''}</a>
-        <a class="tile" href="${canReview() ? '#/review' : '#/screenings?review=pending'}"><b>${st.awaiting_review}</b><span>Flagged results awaiting review</span></a>
+        <a class="tile" href="#/review"><b>${st.awaiting_review}</b><span>Flagged results awaiting review</span></a>
         <a class="tile" href="#/referrals"><b>${st.open_referrals}</b><span>Open referrals</span>${st.overdue_referrals ? `<em>${st.overdue_referrals} overdue</em>` : ''}</a>
       </div>
       ${st.reminders_due ? `<a class="banner" href="#/reminders"><b>${st.reminders_due} patient${st.reminders_due === 1 ? '' : 's'}</b> need a follow-up reminder this week. Send WhatsApp or SMS reminders</a>` : ''}
@@ -561,7 +561,7 @@
         <a class="btn" href="${s.report_url}" target="_blank" rel="noopener">Download full PDF report</a>
         ${s.patient ? `<a class="btn ghost" href="#/patients/${s.patient.id || s.patient_id}">Open patient record</a>` : ''}
         ${opt.fresh ? '<button type="button" class="btn ghost" data-other>Screen the other eye</button>' : ''}
-        ${opt.drawer && canReview() ? '<button type="button" class="btn danger" data-del style="margin-left:auto">Delete screening</button>' : ''}
+        ${opt.drawer ? '<button type="button" class="btn danger" data-del style="margin-left:auto">Delete screening</button>' : ''}
       </div>`;
     host.appendChild(el);
     $$('.xai3 .frame, .refs .frame', el).forEach(fr => fr.onclick = () => {
@@ -573,7 +573,7 @@
     if (op) op.oninput = () => $('img.heat', el).style.opacity = op.value / 100;
     $$('.refs img', el).forEach(img => img.onerror = () => { img.replaceWith(Object.assign(document.createElement('span'), { className: 'muted small', textContent: 'Reference image could not load. Use "View source".' })); });
     if (opt.fresh) $('[data-other]', el).onclick = opt.onOtherEye;
-    if (opt.drawer && canReview()) $('[data-del]', el).onclick = async () => {
+    if (opt.drawer) $('[data-del]', el).onclick = async () => {
       if (!confirm('Delete this screening and its images? This cannot be undone.')) return;
       try { await api('/screenings/' + s.id, { method: 'DELETE' }); toast('Screening deleted'); close('drawer'); opt.onChange && opt.onChange(); badge(); }
       catch (e) { toast(e.message, true); }
@@ -583,24 +583,22 @@
 
   function renderReview(s, box, onSaved, editing = false) {
     if (s.review_status !== 'pending' && !editing) {
-      box.innerHTML = `<h2>Clinician review</h2>
+      box.innerHTML = `<h2>Doctor review</h2>
         <p>${s.review_status === 'agree' ? 'Agreed with the AI grade.' : `Changed the grade from ${esc(s.severity)} to <b>${esc(LABELS[s.review_grade])}</b>.`}</p>
         ${s.review_note ? `<p class="small">${esc(s.review_note)}</p>` : ''}
-        <p class="small muted">${esc(s.reviewed_by || '')}, ${fmtTime(s.reviewed_at)}.${canReview() ? ' <button type="button" class="link" data-edit>Change review</button>' : ''}</p>`;
-      if (canReview()) $('[data-edit]', box).onclick = () => renderReview(s, box, onSaved, true);
+        <p class="small muted">${esc(s.reviewed_by || '')}, ${fmtTime(s.reviewed_at)}. <button type="button" class="link" data-edit>Change review</button></p>`;
+      $('[data-edit]', box).onclick = () => renderReview(s, box, onSaved, true);
       return;
     }
-    if (!canReview()) {
-      box.innerHTML = '<h2>Clinician review</h2><p class="muted">Awaiting review by a doctor in your clinic. It appears in their review queue.</p>';
-      return;
-    }
-    box.innerHTML = `<h2>Clinician review</h2>
-      <p class="small muted">Confirm or correct the AI grade. A corrected grade updates referrals and the next screening date.</p>
+    const doc = isDoctor();
+    box.innerHTML = `<h2>${doc ? 'Doctor review' : 'Record a doctor\'s review'}</h2>
+      <p class="small muted">${doc ? 'Confirm or correct the AI grade. A corrected grade updates referrals and the next screening date.'
+        : 'If a doctor has looked at this result (in person, on paper or by phone), record their decision here.'}</p>
       <div class="seg" role="group" aria-label="Review decision" style="margin:6px 0 14px">
-        <button type="button" data-v="agree" aria-pressed="true">Agree with AI</button><button type="button" data-v="disagree" aria-pressed="false">Change the grade</button></div>
+        <button type="button" data-v="agree" aria-pressed="true">Agrees with AI</button><button type="button" data-v="disagree" aria-pressed="false">Different grade</button></div>
       <div class="grid g2">
-        <label class="f" data-g hidden>Clinician's grade<select name="grade">${LABELS.map((l, i) => `<option value="${i}" ${i === s.grade ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
-        <label class="f">Reviewed by<input name="reviewer" maxlength="80" placeholder="${esc(ME.full_name || ME.username)}" value="${esc(s.reviewed_by || '')}"></label>
+        <label class="f" data-g hidden>Doctor's grade<select name="grade">${LABELS.map((l, i) => `<option value="${i}" ${i === s.grade ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+        <label class="f">${doc ? 'Reviewed by' : 'Doctor\'s name <small>(required)</small>'}<input name="reviewer" maxlength="80" placeholder="${doc ? esc(ME.full_name || ME.username) : 'e.g. Dr. Rao'}" value="${esc(s.reviewed_by || '')}"></label>
         <label class="f span2">Observation / note <small>(appears in future reports)</small><textarea name="note" maxlength="1000">${esc(s.review_note || '')}</textarea></label>
       </div>
       <div class="btns"><button type="button" class="btn" data-save>Save review</button></div>`;
@@ -610,6 +608,7 @@
     $('[data-save]', box).onclick = async () => {
       try {
         const body = { status: v, note: $('[name=note]', box).value, reviewer: $('[name=reviewer]', box).value };
+        if (!doc && !body.reviewer.trim()) { toast('Enter the name of the doctor who reviewed this result.', true); return; }
         if (v === 'disagree') body.grade = +$('[name=grade]', box).value;
         const u = await api(`/screenings/${s.id}/review`, { method: 'POST', json: body });
         toast('Review saved'); onSaved(u);
@@ -629,7 +628,7 @@
 
   // ------------------------------------------------------------ patients
   async function patients(r) {
-    view.innerHTML = `<div class="ph"><div><h1>Patients</h1><p>Everyone registered in ${esc(ME.clinic_name || 'your clinic')}, with their latest result.</p></div>
+    view.innerHTML = `<div class="ph"><div><h1>Patients</h1><p>Your registered patients, with their latest result.</p></div>
       <div class="actions"><button class="btn" id="addP">Register patient</button></div></div>
       <section class="panel"><div class="filters"><input class="in" id="q" placeholder="Search name, ID, address or phone" value="${esc(r.q.q || '')}">
         <select class="in" id="due"><option value="">All patients</option><option value="1" ${r.q.due ? 'selected' : ''}>Due for screening</option></select></div>
@@ -707,7 +706,7 @@
         ${[...p.screenings].reverse().map(s => `<tr class="click" data-s="${s.id}" tabindex="0"><td>${fmtTime(s.created_at)}</td><td>${esc(eyeName(s.eye))}</td><td>${pill(s.final_grade)}</td><td class="num">${s.confidence}%</td><td class="small">${[s.hba1c != null && 'HbA1c ' + s.hba1c + '%', s.bp_sys && 'BP ' + s.bp_sys + '/' + (s.bp_dia || '–')].filter(Boolean).join(', ') || '–'}</td><td>${reviewTag(s)}${s.review_note ? `<div class="small muted">${esc(s.review_note)}</div>` : ''}</td><td><a href="${s.report_url}" target="_blank" rel="noopener" data-stop>PDF</a></td></tr>`).join('')}
       </tbody></table></div></section>` : ''}
       ${p.referrals.length ? `<section class="panel"><h2>Referrals</h2><div id="prefs"></div></section>` : ''}
-      ${canReview() ? '<p style="margin-top:28px"><button class="btn danger sm" id="delP">Delete patient and all records</button></p>' : ''}`;
+      <p style="margin-top:28px"><button class="btn danger sm" id="delP">Delete patient and all records</button></p>`;
     $$('tr[data-s]').forEach(tr => { tr.onclick = e => { if (!e.target.closest('[data-stop]')) showScreening(+tr.dataset.s); }; tr.onkeydown = e => { if (e.key === 'Enter') showScreening(+tr.dataset.s); }; });
     if (p.referrals.length) renderRefs($('#prefs'), p.referrals.map(x => ({ ...x, patient_name: p.name, patient_phone: p.phone })), true);
     $('#edit').onclick = () => {
@@ -765,7 +764,7 @@
 
   // ------------------------------------------------------------ screenings + review queue
   async function screenings(r) {
-    view.innerHTML = `<div class="ph"><div><h1>Screenings</h1><p>Every AI result in your clinic, newest first.</p></div></div>
+    view.innerHTML = `<div class="ph"><div><h1>Screenings</h1><p>Every AI result, newest first.</p></div></div>
       <section class="panel"><div class="filters">
         <input class="in" id="q" placeholder="Search patient name or ID" value="${esc(r.q.q || '')}">
         <select class="in" id="grade"><option value="">All grades</option><option value="referable">Referable (moderate or worse)</option><option value="uncertain">Uncertain</option>${LABELS.map((l, i) => `<option value="${i}">${l}</option>`).join('')}</select>
@@ -787,14 +786,13 @@
   }
 
   async function review(r) {
-    if (!canReview()) { view.innerHTML = '<div class="panel empty"><b>Doctors only</b>The review queue is for doctors and clinic admins. Ask your clinic admin to change your role.</div>'; return; }
     const rows = await api('/review-queue');
     if (r.stale()) return;
     const prio = p => p === 3 ? '<span class="tag alert">Urgent</span>' : p === 2 ? '<span class="tag warn">Referable</span>' : p === 1 ? '<span class="tag warn">Uncertain</span>' : '<span class="tag">Routine</span>';
-    view.innerHTML = `<div class="ph"><div><h1>Review queue</h1><p>Results waiting for a doctor, most important first.</p></div></div>
+    view.innerHTML = `<div class="ph"><div><h1>Review queue</h1><p>Results not yet reviewed by a doctor, most important first.${isDoctor() ? '' : ' Open one to record a doctor\'s decision.'}</p></div></div>
       <section class="panel">${rows.length ? `<div class="scroll"><table class="tbl"><thead><tr><th>Priority</th><th>Patient</th><th>Eye</th><th>AI result</th><th class="num">Confidence</th><th>Screened</th></tr></thead><tbody>
         ${rows.map(s => `<tr class="click" data-s="${s.id}" tabindex="0"><td>${prio(s.priority)}</td><td><b>${esc(s.patient_name)}</b> <span class="small muted">${esc(s.patient_code)}</span></td><td>${esc(eyeName(s.eye))}</td><td>${pill(s.grade)}</td><td class="num">${s.confidence}%</td><td class="small">${fmtTime(s.created_at)}<br>${esc(s.screened_by_name || s.screened_by_user || '')}</td></tr>`).join('')}
-      </tbody></table></div>` : '<div class="empty"><b>All caught up</b>Every result in your clinic has been reviewed.</div>'}</section>`;
+      </tbody></table></div>` : '<div class="empty"><b>All caught up</b>Every result has been reviewed.</div>'}</section>`;
     $$('tr[data-s]').forEach(tr => { tr.onclick = () => showScreening(+tr.dataset.s, () => route()); tr.onkeydown = e => { if (e.key === 'Enter') tr.click(); }; });
   }
 
@@ -837,42 +835,6 @@
     draw();
   }
 
-  // ------------------------------------------------------------ clinic
-  async function clinic(r) {
-    const c = await api('/clinic');
-    if (r.stale()) return;
-    const admin = ME.role === 'admin';
-    view.innerHTML = `<div class="ph"><div><h1>${esc(c.name)}</h1><p>Your clinic team. Everyone here shares the same patients and screenings.</p></div></div>
-      <div class="cols"><div class="stack">
-        <section class="panel"><h2>Team members</h2><div class="scroll"><table class="tbl"><thead><tr><th>Name</th><th>Role</th><th class="num">Screenings</th><th class="num">Reviews</th>${admin ? '<th></th>' : ''}</tr></thead><tbody>
-          ${c.members.map(m => `<tr${m.active ? '' : ' class="muted"'}><td><b>${esc(m.full_name || m.username)}</b><div class="small muted">@${esc(m.username)}${m.id === ME.id ? ' (you)' : ''}${m.active ? '' : ' · removed'}</div></td>
-            <td>${admin && m.active ? `<select class="in" data-role="${m.id}" aria-label="Role for ${esc(m.username)}">${Object.entries(ROLE).map(([k, v]) => `<option value="${k}" ${m.role === k ? 'selected' : ''}>${v}</option>`).join('')}</select>` : esc(m.role_name)}</td>
-            <td class="num">${m.screenings}</td><td class="num">${m.reviews}</td>
-            ${admin ? `<td>${m.active && m.id !== ME.id ? `<button class="link small" data-rm="${m.id}">Remove</button>` : ''}</td>` : ''}</tr>`).join('')}
-        </tbody></table></div>
-        <p class="small muted">Health workers screen patients. Doctors also review results. Clinic admins also manage the team.</p></section>
-      </div><div class="stack">
-        ${admin ? `<section class="panel"><h2>Invite your team</h2><p class="small">New members choose <b>Join my clinic</b> when creating an account and enter this code. They join as health workers; change their role here.</p>
-          <div class="code">${esc(c.join_code)}</div>
-          <div class="btns"><button class="btn ghost sm" id="copyCode">Copy code</button><button class="btn ghost sm" id="newCode">Make a new code</button></div></section>
-        <section class="panel"><h2>Clinic name</h2><form id="cname" class="row"><input class="in" name="name" value="${esc(c.name)}" maxlength="120" style="flex:1;margin:0"><button class="btn sm">Save</button></form></section>`
-        : `<section class="panel"><h2>Your role</h2><p>${esc(ROLE[ME.role])}</p><p class="small muted">Ask your clinic admin if you need a different role.</p></section>`}
-      </div></div>`;
-    $$('[data-role]').forEach(s => s.onchange = async () => {
-      try { await api('/clinic/members/' + s.dataset.role, { method: 'PATCH', json: { role: s.value } }); toast('Role updated'); if (+s.dataset.role === ME.id) location.reload(); }
-      catch (e) { toast(e.message, true); route(); }
-    });
-    $$('[data-rm]').forEach(b => b.onclick = async () => {
-      if (!confirm('Remove this member from the clinic? They will no longer be able to log in. Their screenings stay in the clinic.')) return;
-      try { await api('/clinic/members/' + b.dataset.rm, { method: 'DELETE' }); toast('Member removed'); route(); } catch (e) { toast(e.message, true); }
-    });
-    if (admin) {
-      $('#copyCode').onclick = async () => { try { await navigator.clipboard.writeText(c.join_code); toast('Code copied'); } catch (e) { toast('Copy failed', true); } };
-      $('#newCode').onclick = async () => { if (!confirm('Make a new code? The old code will stop working.')) return; await api('/clinic/new-code', { method: 'POST' }); toast('New code created'); route(); };
-      $('#cname').onsubmit = async e => { e.preventDefault(); try { await api('/clinic', { method: 'PATCH', json: { name: new FormData(e.target).get('name') } }); ME.clinic_name = new FormData(e.target).get('name'); showMe(); toast('Clinic name saved'); route(); } catch (err) { toast(err.message, true); } };
-    }
-  }
-
   // ------------------------------------------------------------ learn (knowledge base)
   async function learn(r) {
     const lib = await api('/library');
@@ -889,24 +851,33 @@
 
   // ------------------------------------------------------------ account
   async function account() {
-    view.innerHTML = `<div class="ph"><div><h1>Account</h1><p>Signed in as <b>${esc(ME.username)}</b> · ${esc(ROLE[ME.role])} at ${esc(ME.clinic_name || '')}.</p></div>
+    view.innerHTML = `<div class="ph"><div><h1>Account</h1><p>Signed in as <b>${esc(ME.username)}</b> · ${esc(ROLE[ME.role])}${ME.facility ? ' at ' + esc(ME.facility) : ''}.</p></div>
       <div class="actions"><button class="btn ghost" id="out">Log out</button></div></div>
       <div class="cols"><div class="stack">
-        <section class="panel"><h2>Profile</h2><p class="small muted">Your name is printed on reports you create.</p>
+        <section class="panel"><h2>Profile</h2><p class="small muted">Your name and health centre are printed on reports and reminder messages.</p>
           <form id="prof" class="grid g2"><label class="f">Full name<input name="full_name" maxlength="80" value="${esc(ME.full_name || '')}"></label>
-            <label class="f">Facility<input name="facility" maxlength="120" value="${esc(ME.facility || '')}"></label>
+            <label class="f">Health centre<input name="facility" maxlength="120" value="${esc(ME.facility || '')}"></label>
+            <label class="f">Role<select name="role"><option value="health_worker" ${ME.role === 'health_worker' ? 'selected' : ''}>Health worker</option><option value="doctor" ${ME.role !== 'health_worker' ? 'selected' : ''}>Doctor</option></select></label>
             <div class="span2"><button class="btn">Save profile</button></div></form></section>
         <section class="panel"><h2>Change password</h2><p class="small muted">You stay logged in here. Other devices are logged out.</p>
           <form id="pw" class="grid g2"><label class="f">Current password<input name="old" type="password" autocomplete="current-password" required></label>
             <label class="f">New password <small>(6+ characters)</small><input name="new" type="password" autocomplete="new-password" minlength="6" required></label>
             <div class="span2"><button class="btn">Change password</button></div></form></section></div>
-        <section class="panel"><h2>Delete account</h2><p class="small">Deletes your account. If you are the only member, the clinic and all its records are deleted too; otherwise the clinic's records stay with the team.</p>
-          <form id="del"><label class="f">Confirm with your password<input name="password" type="password" autocomplete="current-password" required></label>
-          <div class="btns"><button class="btn danger">Delete my account</button></div></form></section></div>`;
+        <div class="stack">
+        <section class="panel"><h2>Profile picture <small class="muted">(optional)</small></h2>
+          <div class="avatar-edit"><div class="avatar big" id="avBig">${ME.has_avatar ? `<img src="/api/auth/avatar?v=${encodeURIComponent(ME.avatar_updated || '')}" alt="Your profile picture">` : esc((ME.full_name || ME.username)[0].toUpperCase())}</div>
+            <div><label class="btn ghost sm" style="cursor:pointer">${ME.has_avatar ? 'Change picture' : 'Add a picture'}<input type="file" id="avFile" accept="image/jpeg,image/png,image/webp" class="sr"></label>
+              ${ME.has_avatar ? '<button type="button" class="link small" id="avDel" style="margin-left:10px">Remove</button>' : ''}
+              <p class="small muted" style="margin:8px 0 0">JPG or PNG, up to 5 MB. It is cropped to a square.</p></div></div></section>
+        <section class="panel"><h2>Account status</h2>
+          <p class="status"><span class="dot on"></span><b>Active</b>${ME.status_changed_at ? ` <span class="small muted">since ${fmtDate(ME.status_changed_at)}</span>` : ''}</p>
+          <p class="small">Deactivating signs you out and switches the account off. <b>Nothing is deleted:</b> your patients, screenings, referrals and reports stay saved. To turn it back on, log in again and choose <b>Reactivate</b>.</p>
+          <form id="deact"><label class="f">Confirm with your password<input name="password" type="password" autocomplete="current-password" required></label>
+          <div class="btns"><button class="btn danger">Deactivate account</button></div></form></section></div></div>`;
     $('#out').onclick = async () => { await api('/auth/logout', { method: 'POST' }).catch(() => {}); location.href = '/'; };
     $('#prof').onsubmit = async e => {
       e.preventDefault(); const f = new FormData(e.target);
-      try { ME = { ...ME, ...await api('/auth/me', { method: 'PATCH', json: { full_name: f.get('full_name'), facility: f.get('facility') } }) }; showMe(); toast('Profile saved'); }
+      try { ME = { ...ME, ...await api('/auth/me', { method: 'PATCH', json: { full_name: f.get('full_name'), facility: f.get('facility'), role: f.get('role') } }) }; showMe(); toast('Profile saved'); }
       catch (err) { toast(err.message, true); }
     };
     $('#pw').onsubmit = async e => {
@@ -915,10 +886,21 @@
       try { await api('/auth/password', { method: 'POST', json: { old: f.get('old'), new: f.get('new') } }); e.target.reset(); toast('Password changed'); }
       catch (err) { toast(err.message, true); }
     };
-    $('#del').onsubmit = async e => {
+    $('#deact').onsubmit = async e => {
       e.preventDefault();
-      if (!confirm('Delete your account permanently?')) return;
-      try { await api('/auth/delete-account', { method: 'POST', json: { password: new FormData(e.target).get('password') } }); location.href = '/'; }
+      if (!confirm('Deactivate your account? You will be signed out. Your records stay saved and you can reactivate by logging in again.')) return;
+      try { await api('/auth/deactivate', { method: 'POST', json: { password: new FormData(e.target).get('password') } }); location.href = '/login?deactivated=1'; }
+      catch (err) { toast(err.message, true); }
+    };
+    $('#avFile').onchange = async e => {
+      const f = e.target.files[0]; if (!f) return;
+      if (f.size > 5 * 1024 * 1024) { toast('Picture is larger than 5 MB.', true); return; }
+      const fd = new FormData(); fd.append('file', f, f.name);
+      try { ME = { ...ME, ...await api('/auth/avatar', { method: 'POST', body: fd }) }; showMe(); toast('Profile picture saved'); route(); }
+      catch (err) { toast(err.message, true); }
+    };
+    if ($('#avDel')) $('#avDel').onclick = async () => {
+      try { ME = { ...ME, ...await api('/auth/avatar', { method: 'DELETE' }) }; showMe(); toast('Profile picture removed'); route(); }
       catch (err) { toast(err.message, true); }
     };
   }
@@ -926,9 +908,9 @@
   // ------------------------------------------------------------ start
   function showMe() {
     $('#meName').textContent = ME.full_name || ME.username;
-    $('#meFacility').textContent = `${ROLE[ME.role] || ''} · ${ME.clinic_name || ''}`;
-    $('#avatar').textContent = (ME.full_name || ME.username)[0].toUpperCase();
-    $$('[data-role-only=review]').forEach(a => a.hidden = !canReview());
+    $('#meFacility').textContent = [ROLE[ME.role], ME.facility].filter(Boolean).join(' · ');
+    const av = $('#avatar');
+    av.innerHTML = ME.has_avatar ? `<img src="/api/auth/avatar?v=${encodeURIComponent(ME.avatar_updated || '')}" alt="">` : esc((ME.full_name || ME.username)[0].toUpperCase());
   }
   $('#themeBtn').onclick = () => theme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
   theme();

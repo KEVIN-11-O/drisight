@@ -150,6 +150,9 @@ SCHEMA = [
         clinic_id INTEGER REFERENCES clinics(id),
         role TEXT DEFAULT 'admin',
         active INTEGER DEFAULT 1,
+        status_changed_at TEXT,
+        avatar {blob},
+        avatar_updated TEXT,
         created_at TEXT)''',
     '''CREATE TABLE IF NOT EXISTS sessions (
         token_hash TEXT PRIMARY KEY,
@@ -249,7 +252,7 @@ INDEXES = [
 # columns added after a table first existed (v2 -> v3); added automatically if missing
 ADDED_COLUMNS = {
     'users': {'full_name': 'TEXT', 'facility': 'TEXT', 'clinic_id': 'INTEGER', 'role': "TEXT DEFAULT 'admin'",
-              'active': 'INTEGER DEFAULT 1'},
+              'active': 'INTEGER DEFAULT 1', 'status_changed_at': 'TEXT', 'avatar': '{blob}', 'avatar_updated': 'TEXT'},
     'patients': {'clinic_id': 'INTEGER', 'dob': 'TEXT', 'gender': 'TEXT', 'address': 'TEXT'},
     'screenings': {'clinic_id': 'INTEGER', 'hba1c': '{real}', 'rbs': '{real}', 'bp_sys': 'INTEGER',
                    'bp_dia': 'INTEGER', 'analysis': 'TEXT', 'annot_img': '{blob}'},
@@ -306,7 +309,7 @@ def init_db():
 def _backfill_v3(c):
     """Give every pre-v3 account its own clinic (as admin) and move its records into it."""
     for u in c.all('SELECT id, username, full_name, facility FROM users WHERE clinic_id IS NULL'):
-        name = u.get('facility') or f"{u.get('full_name') or u['username']}'s clinic"
+        name = u['username']
         cid = c.insert('INSERT INTO clinics (name, join_code, created_at) VALUES (?,?,?)',
                        (name, new_join_code(c), utcnow()))
         c.exec("UPDATE users SET clinic_id = ?, role = 'admin', active = 1 WHERE id = ?", (cid, u['id']))

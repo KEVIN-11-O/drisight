@@ -155,7 +155,7 @@ def _footer(canvas, doc):
     canvas.restoreState()
 
 
-def build(s, patient, history, user, imgs, risk, clinic_name):
+def build(s, patient, history, user, imgs, risk, centre):
     st = _styles()
     W = A4[0] - 3.2 * cm
     buf = io.BytesIO()
@@ -164,7 +164,7 @@ def build(s, patient, history, user, imgs, risk, clinic_name):
     g = s['final_grade']
     an = s.get('analysis') or {}
     story = [Paragraph('DRisight: Diabetic Retinopathy Screening Report', st['h1']),
-             Paragraph(f'{_e(clinic_name)}  |  Report #{s["id"]}  |  '
+             Paragraph(f'{_e(centre)}  |  Report #{s["id"]}  |  '
                        f'{s["created_at"].replace("T", " ").replace("Z", " UTC")}', st['center']), Spacer(1, 8)]
 
     # ---------------- page 1: patient & result
@@ -382,6 +382,6 @@ def report_for(c, user, sid):
         history.append(x)
     imgs = c.one('SELECT orig_img, heat_img, annot_img FROM screenings WHERE id = ?', (sid,))
     risk = services.patient_risk(c, user, s['patient_id'], patient)
-    clinic = c.value('SELECT name FROM clinics WHERE id = ?', (user['clinic_id'],))
+    clinic = user.get('facility') or 'DRisight screening'
     return build(s, patient, history, user, {'orig': imgs['orig_img'], 'heat': imgs['heat_img'], 'annot': imgs['annot_img']},
                  risk, clinic)

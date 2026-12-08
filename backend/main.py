@@ -20,8 +20,8 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 from drisight import __version__, auth, clinical, config, db, model, reports, services
-from drisight.schemas import (ClinicUpdate, DeleteAccountIn, LoginIn, MemberUpdate, PasswordIn, PatientIn,
-                              PatientUpdate, ProfileIn, ReferralUpdate, RegisterIn, ReminderIn, ReviewIn)
+from drisight.schemas import (LoginIn, PasswordConfirmIn, PasswordIn, PatientIn, PatientUpdate, ProfileIn,
+                              ReferralUpdate, RegisterIn, ReminderIn, ReviewIn)
 from drisight.services import ServiceError
 
 log = logging.getLogger('drisight')
@@ -55,6 +55,8 @@ if CROSS_SITE:
 @app.exception_handler(ServiceError)
 def service_error(_, e: ServiceError):
     body = {'detail': e.message}
+    if getattr(e, 'code', None):
+        body['code'] = e.code
     if getattr(e, 'quality', None):
         body['quality'] = e.quality
     return JSONResponse(body, status_code=e.status)
@@ -143,37 +145,35 @@ def change_password(body: PasswordIn, request: Request, user=Depends(current_use
     return {'ok': True}
 
 
-@app.post('/api/auth/delete-account', tags=['auth'])
-def delete_account(body: DeleteAccountIn, response: Response, user=Depends(current_user), c=Depends(conn)):
-    services.delete_account(c, user, body.password)
+@app.post('/api/auth/reactivate', tags=['auth'])
+def reactivate(body: LoginIn, request: Request, response: Response, c=Depends(conn)):
+    set_cookie(request, response, services.reactivate(c, body, client_ip(request)))
+    return {'ok': True}
+
+
+@app.post('/api/auth/deactivate', tags=['auth'])
+def deactivate(body: PasswordConfirmIn, response: Response, user=Depends(current_user), c=Depends(conn)):
+    services.deactivate(c, user, body.password)
     response.delete_cookie(COOKIE, path='/')
     return {'ok': True}
 
 
-# ---------------------------------------------------------------- clinic
-@app.get('/api/clinic', tags=['clinic'])
-def get_clinic(user=Depends(current_user), c=Depends(conn)):
-    return services.get_clinic(c, user)
+@app.get('/api/auth/avatar', tags=['auth'])
+def get_avatar(user=Depends(current_user), c=Depends(conn)):
+    return Response(services.get_avatar(c, user), media_type='image/jpeg',
+                    headers={'Cache-Control': 'private, max-age=31536000'})
 
 
-@app.patch('/api/clinic', tags=['clinic'])
-def update_clinic(body: ClinicUpdate, user=Depends(current_user), c=Depends(conn)):
-    return services.update_clinic(c, user, body)
+@app.post('/api/auth/avatar', tags=['auth'])
+def set_avatar(file: UploadFile = File(...), user=Depends(current_user), c=Depends(conn)):
+    services.set_avatar(c, user, file.file.read(services.AVATAR_MAX_MB * 1024 * 1024 + 1))
+    return auth.user_for_token_by_id(c, user['id'])
 
 
-@app.post('/api/clinic/new-code', tags=['clinic'])
-def new_code(user=Depends(current_user), c=Depends(conn)):
-    return services.regenerate_code(c, user)
-
-
-@app.patch('/api/clinic/members/{mid}', tags=['clinic'])
-def set_role(mid: int, body: MemberUpdate, user=Depends(current_user), c=Depends(conn)):
-    return services.set_member_role(c, user, mid, body)
-
-
-@app.delete('/api/clinic/members/{mid}', tags=['clinic'])
-def remove_member(mid: int, user=Depends(current_user), c=Depends(conn)):
-    return services.remove_member(c, user, mid)
+@app.delete('/api/auth/avatar', tags=['auth'])
+def remove_avatar(user=Depends(current_user), c=Depends(conn)):
+    services.remove_avatar(c, user)
+    return auth.user_for_token_by_id(c, user['id'])
 
 
 # ---------------------------------------------------------------- patients

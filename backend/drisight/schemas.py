@@ -11,9 +11,7 @@ class RegisterIn(BaseModel):
     password: str = Field(min_length=6, max_length=128)
     full_name: str = Field('', max_length=80)
     facility: str = Field('', max_length=120)
-    mode: Literal['create', 'join'] = 'create'
-    clinic_name: str = Field('', max_length=120)
-    join_code: str = Field('', max_length=12)
+    role: Literal['health_worker', 'doctor'] = 'health_worker'
     invite: str = ''
 
 
@@ -25,6 +23,7 @@ class LoginIn(BaseModel):
 class ProfileIn(BaseModel):
     full_name: str = Field('', max_length=80)
     facility: str = Field('', max_length=120)
+    role: Optional[Literal['health_worker', 'doctor']] = None
 
 
 class PasswordIn(BaseModel):
@@ -85,16 +84,8 @@ class ReferralUpdate(BaseModel):
     outcome: Optional[str] = Field(None, max_length=1000)
 
 
-class DeleteAccountIn(BaseModel):
-    password: str
-
-
-class ClinicUpdate(BaseModel):
-    name: str = Field(min_length=2, max_length=120)
-
-
-class MemberUpdate(BaseModel):
-    role: Literal['health_worker', 'doctor', 'admin']
+class PasswordConfirmIn(BaseModel):
+    password: str = Field(max_length=128)
 
 
 class ReminderIn(BaseModel):
