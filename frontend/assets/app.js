@@ -8,6 +8,7 @@
   const GENDER = { female: 'Female', male: 'Male', transgender: 'Transgender', other: 'Other', prefer_not: 'Prefer not to say' };
   const view = $('#view');
   let ME = null, CFG = { symptoms: [], max_upload_mb: 10 };
+  let camStream = null;
 
   // ------------------------------------------------------------ formatting
   const d2 = iso => iso ? new Date(iso) : null;
@@ -64,11 +65,13 @@
     const [name, id] = path.split('/');
     return { name: name === 'patients' && id ? 'patient' : name, id, q: Object.fromEntries(new URLSearchParams(query || '')) };
   }
+  function stopCamera() { if (camStream) { camStream.getTracks().forEach(t => t.stop()); camStream = null; } }
   let navSeq = 0;
   async function route() {
     const my = ++navSeq;
     const r = parse();
     r.stale = () => my !== navSeq;   // a newer navigation started: stop rendering this one
+    stopCamera();
     const fn = routes[r.name] || overview;
     const navKey = r.name === 'patient' ? 'patients' : r.name;
     $$('#nav a').forEach(a => a.classList.toggle('on', a.dataset.r === navKey));
@@ -120,7 +123,7 @@
     const needsReview = toReview.filter(s => s.grade >= 2 || s.uncertain);
     if (!st.screenings && !st.patients) {
       view.innerHTML = `<div class="ph"><div><h1>Welcome, ${esc(name)}</h1><p>${esc(ROLE[ME.role])}${ME.facility ? ' · ' + esc(ME.facility) : ''}</p></div></div>
-        <div class="panel empty"><b>No screenings yet</b>Register a patient and upload a retinal photo to run your first screening.
+        <div class="panel empty"><b>No screenings yet</b>Register a patient and upload or scan a retinal photo to run your first screening.
         <div class="btns" style="justify-content:center"><a class="btn" href="#/screen">Start a screening</a></div></div>`;
       return;
     }
@@ -214,9 +217,9 @@
 
   // ------------------------------------------------------------ new screening
   async function screen(r) {
-    const st = { patient: null, eye: 'right', blob: null, url: null };
+    const st = { patient: null, eye: 'right', blob: null, url: null, mode: 'upload' };
     view.innerHTML = `
-      <div class="ph"><div><h1>New screening</h1><p>Choose the patient, record today's vitals, then upload a photo of one eye.</p></div></div>
+      <div class="ph"><div><h1>New screening</h1><p>Choose the patient, record today's vitals, then upload or scan one eye.</p></div></div>
       <div class="cols">
         <div class="stack">
           <section class="panel"><h2><span class="stepnum">1</span>Patient</h2><div id="pBox"></div></section>
@@ -233,6 +236,9 @@
                 <button type="button" data-eye="right" aria-pressed="true">Right</button>
                 <button type="button" data-eye="left" aria-pressed="false">Left</button>
                 <button type="button" data-eye="unspecified" aria-pressed="false">Not recorded</button></div></div>
+            <div class="seg" role="tablist" aria-label="Image source" style="margin-bottom:14px">
+              <button type="button" data-mode="upload" aria-pressed="true">Upload a photo</button>
+              <button type="button" data-mode="camera" aria-pressed="false">Scan with camera</button></div>
             <div id="srcBox"></div>
             <p class="small muted" style="margin-top:12px">Symptoms the patient reports</p>
             <div class="checks" id="symptoms">${CFG.symptoms.map(s => `<label class="chk"><input type="checkbox" value="${esc(s)}">${esc(s)}</label>`).join('')}</div>
@@ -283,7 +289,7 @@
     function ready() {
       const ok = st.patient && st.blob;
       $('#go').disabled = !ok;
-      $('#goHint').textContent = ok ? '' : !st.patient ? 'Choose a patient first.' : 'Choose an image first.';
+      $('#goHint').textContent = ok ? '' : !st.patient ? 'Choose a patient first.' : 'Upload or capture an image first.';
     }
     $$('[data-eye]').forEach(b => b.onclick = () => { st.eye = b.dataset.eye; $$('[data-eye]').forEach(x => x.setAttribute('aria-pressed', x === b)); });
 
@@ -294,6 +300,7 @@
       return st.url;
     }
     function renderUpload() {
+      stopCamera();
       $('#srcBox').innerHTML = `<label class="drop" id="drop" tabindex="0">
           <input type="file" id="file" accept="image/jpeg,image/png,image/webp" class="sr">
           <span id="dropInner">${st.blob ? `<img src="${st.url}" alt="Selected retinal image"><b>Image ready</b><br><span class="small">click to choose a different image</span>` : `<b>Choose a fundus photo</b><br>or drag it here. JPG or PNG, up to ${CFG.max_upload_mb} MB.`}</span></label>`;
@@ -313,6 +320,14 @@
       drop.ondragleave = () => drop.classList.remove('over');
       drop.ondrop = e => { e.preventDefault(); drop.classList.remove('over'); take(e.dataTransfer.files[0]); };
     }
+    function renderCamera() {
+      cameraUI($('#srcBox'), blob => { setImage(blob); $('#qualityMsg').innerHTML = ''; ready(); toast('Photo captured'); });
+    }
+    $$('[data-mode]').forEach(b => b.onclick = () => {
+      st.mode = b.dataset.mode;
+      $$('[data-mode]').forEach(x => x.setAttribute('aria-pressed', x === b));
+      st.mode === 'camera' ? renderCamera() : renderUpload();
+    });
     renderUpload();
 
     $('#go').onclick = async () => {
@@ -334,7 +349,7 @@
           const other = st.eye === 'right' ? 'left' : 'right';
           $(`[data-eye=${other}]`).click();
           st.blob = null;
-          renderUpload();
+          st.mode === 'camera' ? renderCamera() : renderUpload();
           ready(); $('#imgPanel').scrollIntoView({ behavior: 'smooth' });
         } });
         if (matchMedia('(max-width: 980px)').matches) res.scrollIntoView({ behavior: 'smooth' });
@@ -365,6 +380,114 @@
     c.width = Math.round(bmp.width * s); c.height = Math.round(bmp.height * s);
     c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
     return await new Promise((ok, bad) => c.toBlob(b => b ? ok(b) : bad(new Error('Could not process this image.')), 'image/jpeg', 0.92));
+  }
+
+  // ------------------------------------------------------------ camera scan
+  function cameraUI(box, onCapture) {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      box.innerHTML = '<div class="flag warn">This browser cannot use the camera here. Camera access needs a secure (https) connection and a modern browser. You can still upload a photo.</div>';
+      return;
+    }
+    box.innerHTML = `<div class="cam">
+      <div class="flag info small" style="margin-top:0">A phone or laptop camera alone cannot see the retina. Attach a <b>smartphone fundus adapter</b> (retinal lens) to the phone, or connect a <b>fundus camera</b> to this device, then start the camera.</div>
+      <div class="row" style="margin:12px 0"><select class="in" id="camSel" aria-label="Camera"><option value="">Default camera (back camera on phones)</option></select>
+        <button type="button" class="btn sm" id="camStart">Start camera</button>
+        <button type="button" class="btn ghost sm" id="camTorch" hidden aria-pressed="false">Light on</button></div>
+      <div class="camview" id="camView" hidden>
+        <video id="camVid" playsinline muted autoplay></video>
+        <div class="camring" id="camRing"></div>
+        <div class="camhint" id="camHint">Line up the retina inside the circle</div>
+      </div>
+      <div class="camq" id="camQ" hidden>
+        <span data-q="focus">Focus</span><span data-q="light">Light</span><span data-q="frame">Retina in circle</span>
+      </div>
+      <div class="row" style="margin-top:10px"><button type="button" class="btn" id="camShot" disabled>Capture photo</button>
+        <label class="chk"><input type="checkbox" id="camAuto">Auto-capture when all checks are green</label></div>
+      <div id="camPrev"></div></div>`;
+    const vid = $('#camVid', box), sel = $('#camSel', box);
+    const small = document.createElement('canvas'); small.width = 160; small.height = 120;
+    const sctx = small.getContext('2d', { willReadFrequently: true });
+    let timer = null, goodSince = 0, track = null;
+
+    async function listCams() {
+      try {
+        const devs = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput');
+        const cur = sel.value;
+        sel.innerHTML = '<option value="">Default camera (back camera on phones)</option>' + devs.map((d, i) => `<option value="${esc(d.deviceId)}">${esc(d.label || 'Camera ' + (i + 1))}</option>`).join('');
+        sel.value = cur;
+      } catch (e) { /* ignore */ }
+    }
+    async function start() {
+      stopCamera(); clearInterval(timer);
+      try {
+        const video = sel.value ? { deviceId: { exact: sel.value } } : { facingMode: { ideal: 'environment' } };
+        camStream = await navigator.mediaDevices.getUserMedia({ video: { ...video, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
+      } catch (e) {
+        toast(e.name === 'NotAllowedError' ? 'Camera permission was denied. Allow camera access in the browser settings.' : 'Could not start the camera: ' + e.message, true);
+        return;
+      }
+      vid.srcObject = camStream; await vid.play().catch(() => {});
+      track = camStream.getVideoTracks()[0];
+      const caps = track.getCapabilities ? track.getCapabilities() : {};
+      $('#camTorch', box).hidden = !caps.torch;
+      $('#camView', box).hidden = false; $('#camQ', box).hidden = false; $('#camShot', box).disabled = false;
+      $('#camStart', box).textContent = 'Restart camera';
+      listCams();
+      timer = setInterval(check, 300);
+    }
+    function check() {
+      if (!camStream || vid.readyState < 2) return;
+      const vw = vid.videoWidth, vh = vid.videoHeight, side = Math.min(vw, vh) * 0.8;
+      sctx.drawImage(vid, (vw - side) / 2, (vh - side) / 2, side, side, 0, 0, 120, 120);
+      const d = sctx.getImageData(0, 0, 120, 120).data;
+      const g = new Float32Array(120 * 120);
+      let sum = 0, n = 0, lit = 0;
+      for (let y = 0; y < 120; y++) for (let x = 0; x < 120; x++) {
+        const i = (y * 120 + x), v = 0.299 * d[i * 4] + 0.587 * d[i * 4 + 1] + 0.114 * d[i * 4 + 2];
+        g[i] = v;
+        if ((x - 60) ** 2 + (y - 60) ** 2 < 58 * 58) { n++; if (v > 25) { lit++; sum += v; } }
+      }
+      let lsum = 0, lsq = 0, ln = 0;
+      for (let y = 1; y < 119; y++) for (let x = 1; x < 119; x++) {
+        const i = y * 120 + x;
+        if (g[i] < 25) continue;
+        const l = 4 * g[i] - g[i - 1] - g[i + 1] - g[i - 120] - g[i + 120];
+        lsum += l; lsq += l * l; ln++;
+      }
+      const sharp = ln ? lsq / ln - (lsum / ln) ** 2 : 0;
+      const bright = lit ? sum / lit : 0, cover = n ? lit / n : 0;
+      const ok = { focus: sharp > 18, light: bright > 45 && bright < 215, frame: cover > 0.5 };
+      for (const [k, v] of Object.entries(ok)) $(`[data-q=${k}]`, box).classList.toggle('good', v);
+      const all = ok.focus && ok.light && ok.frame;
+      $('#camRing', box).classList.toggle('good', all);
+      $('#camHint', box).textContent = all ? 'Looks good. Hold steady' : !ok.frame ? 'Line up the retina inside the circle' : !ok.light ? (bright <= 45 ? 'Too dark: turn on the light' : 'Too bright: reduce the light') : 'Hold still to focus';
+      if (all && $('#camAuto', box).checked) {
+        goodSince = goodSince || Date.now();
+        if (Date.now() - goodSince > 1200) { goodSince = 0; capture(); }
+      } else goodSince = 0;
+    }
+    function capture() {
+      if (!camStream) return;
+      const c = document.createElement('canvas');
+      const s = Math.min(1, 1600 / Math.max(vid.videoWidth, vid.videoHeight));
+      c.width = Math.round(vid.videoWidth * s); c.height = Math.round(vid.videoHeight * s);
+      c.getContext('2d').drawImage(vid, 0, 0, c.width, c.height);
+      c.toBlob(b => {
+        if (!b) return;
+        onCapture(b);
+        $('#camPrev', box).innerHTML = `<div class="captured"><img src="${URL.createObjectURL(b)}" alt="Captured photo"><span class="small">Captured. Press <b>Analyze image</b>, or capture again.</span></div>`;
+        $('#camAuto', box).checked = false;
+      }, 'image/jpeg', 0.92);
+    }
+    $('#camStart', box).onclick = start;
+    sel.onchange = () => { if (camStream) start(); };
+    $('#camShot', box).onclick = capture;
+    $('#camTorch', box).onclick = async e => {
+      const on = e.target.getAttribute('aria-pressed') !== 'true';
+      try { await track.applyConstraints({ advanced: [{ torch: on }] }); e.target.setAttribute('aria-pressed', on); e.target.textContent = on ? 'Light off' : 'Light on'; }
+      catch (err) { toast('This camera cannot control its light.', true); }
+    };
+    listCams();
   }
 
   // ------------------------------------------------------------ result view (new screening + drawer)
