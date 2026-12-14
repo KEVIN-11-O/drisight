@@ -18,6 +18,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.middleware.base import BaseHTTPMiddleware
 
 from drisight import __version__, auth, clinical, config, db, model, reports, services
 from drisight.schemas import (LoginIn, PasswordConfirmIn, PasswordIn, PatientIn, PatientUpdate, ProfileIn,
@@ -46,6 +47,19 @@ app = FastAPI(title='DRisight API', version=__version__, lifespan=lifespan,
               docs_url='/api/docs', redoc_url=None, openapi_url='/api/openapi.json',
               description='Explainable AI screening for diabetic retinopathy. Screening aid only.')
 app.add_middleware(GZipMiddleware, minimum_size=1000)
+
+
+class AlwaysFreshPages(BaseHTTPMiddleware):
+    """Tell browsers to re-check website files on every visit (cheap: unchanged files return 304),
+    so users always get the latest version right after a deploy."""
+    async def dispatch(self, request, call_next):
+        response = await call_next(request)
+        if not request.url.path.startswith('/api/'):
+            response.headers['Cache-Control'] = 'no-cache'
+        return response
+
+
+app.add_middleware(AlwaysFreshPages)
 if CROSS_SITE:
     app.add_middleware(CORSMiddleware, allow_origins=config.CORS_ORIGINS, allow_credentials=True,
                        allow_methods=['*'], allow_headers=['*'])

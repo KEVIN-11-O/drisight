@@ -123,7 +123,7 @@
     const needsReview = toReview.filter(s => s.grade >= 2 || s.uncertain);
     if (!st.screenings && !st.patients) {
       view.innerHTML = `<div class="ph"><div><h1>Welcome, ${esc(name)}</h1><p>${esc(ROLE[ME.role])}${ME.facility ? ' · ' + esc(ME.facility) : ''}</p></div></div>
-        <div class="panel empty"><b>No screenings yet</b>Register a patient and upload or scan a retinal photo to run your first screening.
+        <div class="panel empty"><b>No screenings yet</b>Register a patient and upload or capture a retinal photo to run your first screening.
         <div class="btns" style="justify-content:center"><a class="btn" href="#/screen">Start a screening</a></div></div>`;
       return;
     }
@@ -219,7 +219,7 @@
   async function screen(r) {
     const st = { patient: null, eye: 'right', blob: null, url: null, mode: 'upload' };
     view.innerHTML = `
-      <div class="ph"><div><h1>New screening</h1><p>Choose the patient, record today's vitals, then upload or scan one eye.</p></div></div>
+      <div class="ph"><div><h1>New screening</h1><p>Choose the patient, record today's vitals, then upload or capture a photo of one eye.</p></div></div>
       <div class="cols">
         <div class="stack">
           <section class="panel"><h2><span class="stepnum">1</span>Patient</h2><div id="pBox"></div></section>
@@ -236,9 +236,10 @@
                 <button type="button" data-eye="right" aria-pressed="true">Right</button>
                 <button type="button" data-eye="left" aria-pressed="false">Left</button>
                 <button type="button" data-eye="unspecified" aria-pressed="false">Not recorded</button></div></div>
-            <div class="seg" role="tablist" aria-label="Image source" style="margin-bottom:14px">
+            <div class="seg" role="tablist" aria-label="Image source" style="margin-bottom:6px">
               <button type="button" data-mode="upload" aria-pressed="true">Upload a photo</button>
               <button type="button" data-mode="camera" aria-pressed="false">Scan with camera</button></div>
+            <p class="small muted" id="camNote" style="margin:0 0 14px">Scan with camera: Requires a retinal imaging tool (a smartphone fundus adapter or a fundus camera) to capture the retina.</p>
             <div id="srcBox"></div>
             <p class="small muted" style="margin-top:12px">Symptoms the patient reports</p>
             <div class="checks" id="symptoms">${CFG.symptoms.map(s => `<label class="chk"><input type="checkbox" value="${esc(s)}">${esc(s)}</label>`).join('')}</div>
@@ -326,6 +327,7 @@
     $$('[data-mode]').forEach(b => b.onclick = () => {
       st.mode = b.dataset.mode;
       $$('[data-mode]').forEach(x => x.setAttribute('aria-pressed', x === b));
+      $('#camNote').hidden = st.mode === 'camera';
       st.mode === 'camera' ? renderCamera() : renderUpload();
     });
     renderUpload();
@@ -382,17 +384,16 @@
     return await new Promise((ok, bad) => c.toBlob(b => b ? ok(b) : bad(new Error('Could not process this image.')), 'image/jpeg', 0.92));
   }
 
-  // ------------------------------------------------------------ camera scan
+  // ------------------------------------------------------------ camera scan (needs a retinal imaging tool)
   function cameraUI(box, onCapture) {
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       box.innerHTML = '<div class="flag warn">This browser cannot use the camera here. Camera access needs a secure (https) connection and a modern browser. You can still upload a photo.</div>';
       return;
     }
     box.innerHTML = `<div class="cam">
-      <div class="flag info small" style="margin-top:0">A phone or laptop camera alone cannot see the retina. Attach a <b>smartphone fundus adapter</b> (retinal lens) to the phone, or connect a <b>fundus camera</b> to this device, then start the camera.</div>
+      <div class="equip">Requires a retinal imaging tool (a smartphone fundus adapter or a fundus camera) to capture the retina.</div>
       <div class="row" style="margin:12px 0"><select class="in" id="camSel" aria-label="Camera"><option value="">Default camera (back camera on phones)</option></select>
-        <button type="button" class="btn sm" id="camStart">Start camera</button>
-        <button type="button" class="btn ghost sm" id="camTorch" hidden aria-pressed="false">Light on</button></div>
+        <button type="button" class="btn sm" id="camStart">Start camera</button></div>
       <div class="camview" id="camView" hidden>
         <video id="camVid" playsinline muted autoplay></video>
         <div class="camring" id="camRing"></div>
@@ -401,13 +402,12 @@
       <div class="camq" id="camQ" hidden>
         <span data-q="focus">Focus</span><span data-q="light">Light</span><span data-q="frame">Retina in circle</span>
       </div>
-      <div class="row" style="margin-top:10px"><button type="button" class="btn" id="camShot" disabled>Capture photo</button>
-        <label class="chk"><input type="checkbox" id="camAuto">Auto-capture when all checks are green</label></div>
+      <div class="row" style="margin-top:10px"><button type="button" class="btn" id="camShot" disabled>Capture photo</button></div>
       <div id="camPrev"></div></div>`;
     const vid = $('#camVid', box), sel = $('#camSel', box);
-    const small = document.createElement('canvas'); small.width = 160; small.height = 120;
+    const small = document.createElement('canvas'); small.width = 120; small.height = 120;
     const sctx = small.getContext('2d', { willReadFrequently: true });
-    let timer = null, goodSince = 0, track = null;
+    let timer = null;
 
     async function listCams() {
       try {
@@ -427,16 +427,14 @@
         return;
       }
       vid.srcObject = camStream; await vid.play().catch(() => {});
-      track = camStream.getVideoTracks()[0];
-      const caps = track.getCapabilities ? track.getCapabilities() : {};
-      $('#camTorch', box).hidden = !caps.torch;
       $('#camView', box).hidden = false; $('#camQ', box).hidden = false; $('#camShot', box).disabled = false;
       $('#camStart', box).textContent = 'Restart camera';
       listCams();
       timer = setInterval(check, 300);
     }
     function check() {
-      if (!camStream || vid.readyState < 2) return;
+      if (!camStream) { clearInterval(timer); return; }
+      if (vid.readyState < 2) return;
       const vw = vid.videoWidth, vh = vid.videoHeight, side = Math.min(vw, vh) * 0.8;
       sctx.drawImage(vid, (vw - side) / 2, (vh - side) / 2, side, side, 0, 0, 120, 120);
       const d = sctx.getImageData(0, 0, 120, 120).data;
@@ -460,11 +458,7 @@
       for (const [k, v] of Object.entries(ok)) $(`[data-q=${k}]`, box).classList.toggle('good', v);
       const all = ok.focus && ok.light && ok.frame;
       $('#camRing', box).classList.toggle('good', all);
-      $('#camHint', box).textContent = all ? 'Looks good. Hold steady' : !ok.frame ? 'Line up the retina inside the circle' : !ok.light ? (bright <= 45 ? 'Too dark: turn on the light' : 'Too bright: reduce the light') : 'Hold still to focus';
-      if (all && $('#camAuto', box).checked) {
-        goodSince = goodSince || Date.now();
-        if (Date.now() - goodSince > 1200) { goodSince = 0; capture(); }
-      } else goodSince = 0;
+      $('#camHint', box).textContent = all ? 'Looks good. Capture now' : !ok.frame ? 'Line up the retina inside the circle' : !ok.light ? (bright <= 45 ? 'Too dark: increase the light' : 'Too bright: reduce the light') : 'Hold still to focus';
     }
     function capture() {
       if (!camStream) return;
@@ -476,17 +470,11 @@
         if (!b) return;
         onCapture(b);
         $('#camPrev', box).innerHTML = `<div class="captured"><img src="${URL.createObjectURL(b)}" alt="Captured photo"><span class="small">Captured. Press <b>Analyze image</b>, or capture again.</span></div>`;
-        $('#camAuto', box).checked = false;
       }, 'image/jpeg', 0.92);
     }
     $('#camStart', box).onclick = start;
     sel.onchange = () => { if (camStream) start(); };
     $('#camShot', box).onclick = capture;
-    $('#camTorch', box).onclick = async e => {
-      const on = e.target.getAttribute('aria-pressed') !== 'true';
-      try { await track.applyConstraints({ advanced: [{ torch: on }] }); e.target.setAttribute('aria-pressed', on); e.target.textContent = on ? 'Light off' : 'Light on'; }
-      catch (err) { toast('This camera cannot control its light.', true); }
-    };
     listCams();
   }
 

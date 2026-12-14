@@ -37,9 +37,9 @@ DRisight helps frontline health workers grade diabetic retinopathy from a fundus
 | **Personal risk calculator** | Points score from current stage, diabetes duration, HbA1c, blood pressure, insulin use and diabetes type, with cited reasons and what would lower the risk. Educational, not validated. |
 | **Visit vitals** | HbA1c, blood sugar and blood pressure recorded at each visit and charted over time. |
 | **Follow-up reminders** | Patients due for re-screening or a referral visit, with one-tap WhatsApp/SMS messages in English or Hindi; reminders are logged. |
-| **Camera scan** | Live camera capture in the browser (for a smartphone fundus adapter or a USB fundus camera) with real-time focus, light and framing checks and optional auto-capture. Requires https. |
 | **Multi-page PDF report** | Summary, explained images, reference comparison, evidence and risk profile, and the full visit history with observations, a trend chart and past photos. |
 | **Patient details** | Date of birth (age is calculated), gender, address. |
+| **Camera scan** | Live capture in the browser with focus, light and framing checks and a camera picker. Needs https. |
 | **Profile picture** | Optional; add at sign-up or in Account (cropped to a square, stored in the database). |
 | **Account status** | Accounts are never deleted. *Deactivate* signs the user out and keeps every record; logging in again offers *Reactivate*. |
 
